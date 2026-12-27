@@ -1,7 +1,8 @@
 """Print-ready plane-stress results, no averaging across element interfaces."""
 import matplotlib
 matplotlib.use("Agg")
-from matplotlib import pyplot as plt, colors
+from matplotlib import pyplot as plt, colors, patheffects
+from matplotlib.patches import Circle, Rectangle
 from matplotlib.collections import LineCollection
 from matplotlib.ticker import FuncFormatter
 import numpy as np
@@ -97,7 +98,14 @@ def deformed(ax, s):
     ax.axis("off")
     artist = ax.tripcolor(*p, mesh.t.T, mag, shading="gouraud", cmap="viridis", vmin=0,
                           vmax=mag.max() or 1)
-    outline(ax, s, MUTED, "dashed")
+    # One continuous dash pattern per contour, independent of mesh density.
+    contours = [Rectangle((0, 0), g.length_mm, g.height_mm)]
+    if g.diameter_mm:
+        contours.append(Circle((g.length_mm/2, g.height_mm/2), g.diameter_mm/2))
+    for contour in contours:
+        contour.set(fill=False, edgecolor=INK, linewidth=1, linestyle=(0, (5, 3)), zorder=4)
+        contour.set_path_effects([patheffects.withStroke(linewidth=2.4, foreground="white")])
+        ax.add_patch(contour)
     ax.add_collection(LineCollection(p.T[mesh.facets[:, mesh.boundary_facets()].T],
                                      colors=INK, lw=.65))
     ax.autoscale_view()
@@ -135,7 +143,9 @@ def report(s, path):
             bar(fig, rect, *stress(ax, s, key))
             title = LABELS[key] + ", МПа"
         label(left, top, title, size=12, weight="bold", color=INK)
-    note = "Пики у углов заделки зависят от сетки." if beam else "Пунктир показывает исходную форму."
+    note = "Пунктир — исходная форма."
+    if beam:
+        note += " Пики у заделки зависят от сетки."
     label(.05, .02, "Напряжения в вершинах элементов без межэлементного сглаживания.  " + note,
           size=9.5, color=MUTED)
     fig.savefig(path, dpi=150)

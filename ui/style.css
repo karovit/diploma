@@ -80,3 +80,6 @@ td,th{padding:13px 8px;text-align:right;border-bottom:1px solid var(--line)}th{f
   .head{gap:7px}
   #metrics{margin-top:9px}
 }
+
+.reference-key{white-space:nowrap}
+.reference-key::before{content:"";display:inline-block;width:30px;border-top:2px dashed #11293c;vertical-align:middle;margin-right:7px}

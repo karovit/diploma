@@ -15,6 +15,30 @@ export function show(options,reset=false){
   if(reset){zoom=1;pan=[0,0]}
   draw()
 }
+// Reference geometry shares the viewport transform, never the displacement.
+function referencePath(g,x,y,scale){
+  const path=new Path2D()
+  path.rect(x(0),y(g.height_mm),g.length_mm*scale,g.height_mm*scale)
+  if(g.diameter_mm){
+    const cx=x(g.length_mm/2),cy=y(g.height_mm/2),r=scale*g.diameter_mm/2
+    path.moveTo(cx+r,cy)
+    path.arc(cx,cy,r,0,2*Math.PI)
+  }
+  return path
+}
+function drawReference(path){
+  ctx.save()
+  ctx.setLineDash([7,5])
+  ctx.lineJoin='round'
+  // Light casing keeps the dashed line visible over the field and the mesh.
+  ctx.strokeStyle='rgba(255,255,255,.94)'
+  ctx.lineWidth=3.5
+  ctx.stroke(path)
+  ctx.strokeStyle='#11293c'
+  ctx.lineWidth=1.65
+  ctx.stroke(path)
+  ctx.restore()
+}
 function draw(){
   if(!state || !canvas.clientWidth) return
   const {input,data,field,mesh,preview}=state
@@ -24,19 +48,18 @@ function draw(){
   canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
   const W=canvas.width, B=canvas.height
   ctx.setTransform(ratio,0,0,ratio,0,0)
-  scale=Math.min(w*.81/L,h*.80/H)*zoom
+  const shape=!preview&&field==='shape'
+  const amplitude=shape&&data.summary.max_nodal_displacement_mm ? .06*L : 0
+  const amp=amplitude ? amplitude/data.summary.max_nodal_displacement_mm : 0
+  scale=Math.min(w*.81/L,h*.80/H,h*.94/(H+2*amplitude))*zoom
   origin=[w/2+pan[0],h/2+pan[1]]
   const x=v=>origin[0]+(v-L/2)*scale,y=v=>origin[1]-(v-H/2)*scale
   document.querySelector('#fit').textContent=Math.round(100*zoom)+'%'
   tip.hidden=true;samples=null
   if(preview){
     const beam=input.name==='beam'
-    ctx.beginPath();ctx.rect(x(0),y(H),L*scale,H*scale)
-    if(g.diameter_mm){
-      const r=scale*g.diameter_mm/2
-      ctx.moveTo(x(L/2)+r,y(H/2));ctx.arc(x(L/2),y(H/2),r,0,2*Math.PI)
-    }
-    ctx.fillStyle='#e3eef6';ctx.fill('evenodd');ctx.strokeStyle='#285675';ctx.stroke()
+    const path=referencePath(g,x,y,scale)
+    ctx.fillStyle='#e3eef6';ctx.fill(path,'evenodd');ctx.strokeStyle='#285675';ctx.stroke(path)
     ctx.strokeStyle='#00796e';ctx.lineWidth=4
     ctx.beginPath();ctx.moveTo(x(0),y(0));ctx.lineTo(x(0),y(H));ctx.stroke()
     if(!beam){ctx.beginPath();ctx.arc(x(0),y(0),5,0,2*Math.PI);ctx.fillStyle='#00796e';ctx.fill()}
@@ -57,8 +80,6 @@ function draw(){
   }
   const disp=field==='shape'||field==='u'
   const tri=disp?data.fine:data.tri
-  const amp=field==='shape'&&data.summary.max_nodal_displacement_mm?
-    .06*Math.min(L,3*H)/data.summary.max_nodal_displacement_mm:0
   const xy=new Float64Array(data.xy.length)
   for(let i=0;i<xy.length;i+=2){
     xy[i]=ratio*x(data.xy[i]+amp*data.uv[i])
@@ -105,8 +126,11 @@ function draw(){
     }
     ctx.strokeStyle='rgba(6,26,50,.55)';ctx.lineWidth=.6;ctx.stroke()
   }
+  if(shape)drawReference(referencePath(g,x,y,scale))
   const ticks=Array.from({length:6},(_,i)=>'<span>'+num(lo+(hi-lo)*i/5)+'</span>').join('')
-  legend.innerHTML=(amp?'Масштаб формы ×'+num(amp)+' · ':'')+unit+
+  const key=shape?'<span class="reference-key">Исходная форма</span> · '+
+    (amp?'Масштаб формы ×'+num(amp):'Формы совпадают')+' · ':''
+  legend.innerHTML=key+unit+
     (flat?'<div class="scale" style="background:#189598"></div>Однородное поле · '+num(constant):
     '<div class="scale" style="background:linear-gradient(90deg,'+palette.join(',')+')"></div><div class="ticks row">'+ticks+'</div>')
 }
