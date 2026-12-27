@@ -1,45 +1,21 @@
 """End-to-end installation check with an exact plane-stress solution (N, mm, MPa)."""
 
-import gmsh
 import numpy as np
 from skfem import (
-    Basis, ElementTriP2, ElementVector, FacetBasis, LinearForm, MeshTri,
+    Basis, ElementTriP2, ElementVector, FacetBasis, LinearForm,
     asm, condense, solve,
 )
 from skfem.models.elasticity import linear_elasticity
 
-
-def rectangle(length, height):
-    gmsh.initialize()
-    try:
-        gmsh.option.setNumber("General.Terminal", 0)
-        gmsh.model.add("installation_check")
-        gmsh.model.occ.addRectangle(0, 0, 0, length, height)
-        gmsh.model.occ.synchronize()
-        gmsh.option.setNumber("Mesh.MeshSizeMax", height / 5)
-        gmsh.model.mesh.generate(2)
-        tags, xyz, _ = gmsh.model.mesh.getNodes()
-        _, connectivity = gmsh.model.mesh.getElementsByType(2)
-    finally:
-        gmsh.finalize()
-
-    # Gmsh node tags need not be consecutive or ordered.
-    order = np.argsort(tags)
-    indices = order[np.searchsorted(tags[order], connectivity)]
-    np.testing.assert_array_equal(tags[indices], connectivity)
-    mesh = MeshTri(xyz.reshape(-1, 3)[:, :2].T.copy(), indices.reshape(-1, 3).T.copy())
-    return mesh.with_boundaries({
-        "left": lambda x: np.isclose(x[0], 0),
-        "right": lambda x: np.isclose(x[0], length),
-        "bottom": lambda x: np.isclose(x[1], 0),
-        "top": lambda x: np.isclose(x[1], height),
-    })
+from fem.geometry import Geometry
+from fem.meshing import MeshSpec, generate_mesh
 
 
 def test_plate_tension():
     length, height, thickness = 500.0, 200.0, 3.0
     young, nu, force = 70000.0, 0.33, 10000.0
-    mesh = rectangle(length, height)
+    geometry = Geometry(length_mm=length, height_mm=height)
+    mesh = generate_mesh(MeshSpec(geometry=geometry, bulk_mm=height / 5))
     sides = list(mesh.boundaries.values())
     assert all(len(side) > 0 for side in sides)
     np.testing.assert_array_equal(np.sort(np.concatenate(sides)), mesh.boundary_facets())

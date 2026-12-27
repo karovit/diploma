@@ -1,0 +1,28 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Диплом · Построить сетки",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": ["-m", "fem.preview"],
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
+      "label": "Диплом · Проверить расчёты",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": ["-m", "pytest", "-qs"],
+      "problemMatcher": [],
+      "group": "test"
+    },
+    {
+      "label": "Диплом · История и текущие изменения",
+      "type": "process",
+      "command": "/bin/sh",
+      "args": ["-c", "g=\"$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/git\"; if [ ! -x \"$g\" ]; then g=git; fi; \"$g\" --no-pager log -5 --oneline --stat && \"$g\" status --short && \"$g\" --no-pager diff HEAD"],
+      "problemMatcher": []
+    }
+  ]
+}
