@@ -1,0 +1,11 @@
+[project]
+name = "diploma-fem"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = ["numpy", "scipy", "scikit-fem", "gmsh", "pydantic", "matplotlib"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
