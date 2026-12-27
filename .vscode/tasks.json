@@ -2,6 +2,14 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Диплом · Рассчитать три модели",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": ["-m", "fem.analyze"],
+      "problemMatcher": [],
+      "group": "build"
+    },
+    {
       "label": "Диплом · Построить сетки",
       "type": "process",
       "command": "${workspaceFolder}/.venv/bin/python",

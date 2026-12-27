@@ -1,0 +1,17 @@
+{
+  "plate": {
+    "material": {"E_MPa": 70000, "nu": 0.33},
+    "thickness_mm": 3,
+    "force_N": 10000
+  },
+  "plate_hole": {
+    "material": {"E_MPa": 70000, "nu": 0.33},
+    "thickness_mm": 3,
+    "force_N": 10000
+  },
+  "beam": {
+    "material": {"E_MPa": 70000, "nu": 0.33},
+    "thickness_mm": 5,
+    "force_N": 10
+  }
+}
