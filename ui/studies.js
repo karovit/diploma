@@ -348,7 +348,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
       await solve()
     }
   }
-  return {changed,async resume(){
+  return {changed,route,restore,running,async resume(){
     configure()
     const id=sessionStorage.getItem('study')
     if(id){

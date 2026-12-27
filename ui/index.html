@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Контур · Линейная статика</title>
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studies.css"><script type="module" src="/main.js"></script>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studies.css"><link rel="stylesheet" href="/agent.css"><script type="module" src="/main.js"></script>
 </head>
 <body>
 <header>
@@ -14,7 +14,9 @@
     <button data-page="studies">Эксперименты</button>
     <button data-page="history">История</button>
   </nav>
-  <button id="toForm">Параметры ↓</button><span class="local">МКЭ &nbsp; · &nbsp; 2D</span>
+  <button id="toForm">Параметры ↓</button><button id="agentBtn" aria-expanded="false" aria-controls="assistant" disabled>
+    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 3h14v11h-7l-5 3v-3H3z" stroke-linejoin="round"/><path d="M6 7h8M6 10h5"/></svg>
+    Агент</button>
 </header>
 <main>
 <aside>
@@ -92,5 +94,24 @@
   <p id="archiveMessage" role="status"></p>
   <div id="comparison" class="panel scroll" hidden></div>
   <div id="archiveList" class="panel scroll"></div>
+</section>
+<section id="assistant" aria-label="Помощник расчётов" hidden>
+  <div class="chatHead">
+    <div class="row"><h2>Помощник расчётов</h2>
+      <button aria-label="Закрыть чат" id="closeChat">×</button>
+    </div>
+    <div class="row"><span id="localMode">Тестовый режим · без LLM</span><button class="text" id="newChat">Новый чат</button></div>
+    <div id="context"></div>
+  </div>
+  <div id="transcript" aria-live="polite" role="log"></div>
+  <div id="composer">
+    <div id="quick"></div>
+    <form id="chatForm">
+      <textarea id="prompt" rows="2" maxlength="600" placeholder="Например, удвой толщину" aria-label="Команда агенту" required></textarea>
+      <button id="send" aria-label="Отправить команду" title="Отправить команду">↑</button>
+    </form>
+    <div class="row chatNote"><span>Enter — отправить</span><button class="text" id="commands">Все команды</button></div>
+    <div id="chatError" role="alert" hidden></div>
+  </div>
 </section>
 </body></html>

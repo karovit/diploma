@@ -14,6 +14,10 @@ import webbrowser
 
 from pydantic import ValidationError
 
+from agent.agent import Assistant
+from agent.memory import Memory
+from agent.schemas import Message
+from agent.tools import Tools
 from fem.materials import Case, examples
 from fem import studies
 
@@ -31,6 +35,7 @@ def worker(case):
     out.mkdir(parents=True)
     (out/"case.json").write_text(case.model_dump_json(indent=2))
     env = dict(os.environ, MPLCONFIGDIR=str(ROOT/".venv"/"mpl-cache"))
+    env.pop("OPENAI_API_KEY", None)
     try:
         proc = subprocess.run([sys.executable, "-m", "fem.interactive", str(out)],
                               cwd=ROOT, env=env, timeout=90)
@@ -99,6 +104,12 @@ def history():
     return dict(runs=runs, studies=groups)
 
 
+ASSISTANT = Assistant(
+    Memory(ROOT/"runs"/"conversations"),
+    Tools(RUNS, submit, lambda key: experiment(STUDIES/key/"experiment.json"), history),
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     def local(self):
         addr = f"127.0.0.1:{self.server.server_port}"
@@ -123,6 +134,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local():
             return self.send_error(403)
         route = self.path.split("?")[0]
+        conversation = re.fullmatch(r"/agent/([0-9a-f]{32})", route)
+        if conversation:
+            return self.reply(ASSISTANT.snapshot(conversation[1]))
         if route == "/examples":
             return self.reply({k: v.model_dump() for k, v in examples(ROOT/"examples").items()})
         if route == "/history":
@@ -134,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.name == "experiment.json" and path.is_file():
                 return self.reply(experiment(path))
             download = "series.csv"
-        elif route in ("/", "/style.css", "/main.js", "/plot.js", "/studies.js", "/studies.css"):
+        elif route in ("/", "/style.css", "/main.js", "/plot.js", "/studies.js", "/studies.css", "/agent.js", "/agent.css"):
             path = ROOT/"ui"/(route[1:] or "index.html")
         else:
             match = re.fullmatch(r"/run/([a-f0-9]{32})/([a-z.]+)", route)
@@ -157,6 +171,10 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 8192:
                 return self.send_error(413)
             payload = self.rfile.read(length)
+            if self.path == "/agent":
+                msg = Message.model_validate_json(payload)
+                ASSISTANT.start(msg)
+                return self.reply({"id": msg.request}, 202)
             if stop and stop[1] == ACTIVE:
                 (STUDIES/stop[1]/"stop").touch()
                 return self.reply({"stopping": True})

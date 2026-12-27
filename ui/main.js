@@ -1,7 +1,8 @@
+import {setupAssistant} from './agent.js'
 import {setupStudies} from './studies.js'
 import {show,num} from './plot.js'
 const $=id=>document.getElementById(id)
-let defaults, name, active, run, tab='view', busy=false, studies
+let assistant, defaults, name, active, run, tab='view', busy=false, studies
 const fields=[
  ['Геометрия',['length_mm','Длина','мм'],['height_mm','Высота','мм'],['thickness_mm','Толщина','мм'],['diameter_mm','Диаметр','мм']],
  ['Материал',['E_MPa','Модуль Юнга','МПа'],['nu','Коэф. Пуассона','']],
@@ -84,6 +85,7 @@ function checks(s){
     '<p>Момент относительно нижней левой вершины. Минимальное качество треугольника '+num(s.mesh.min_quality)+'.</p>'
 }
 function render(reset=false){
+  assistant?.context()
   const s=active?.summary, preview=tab==='geometry'
   $('status').textContent=busy?'Расчёт…':s?'Рассчитано':'Предпросмотр'
   $('status').classList.toggle('pending',!s)
@@ -156,4 +158,7 @@ try{
   studies=setupStudies({current,validate,load,solve,fetchJson,busy:()=>busy})
   if(!sessionStorage.getItem('study'))await solve(sessionStorage.getItem('latest'))
   await studies.resume()
+  assistant=setupAssistant({current,validate,fetchJson,load,solve,studies,
+    run:()=>run,busy:()=>busy})
+  assistant.context()
 }catch(e){issue(e.message)}

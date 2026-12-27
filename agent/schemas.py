@@ -1,0 +1,41 @@
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints, field_validator
+
+from fem.materials import Case, Input
+from fem.studies import Refinement, Sweep
+
+Id = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")]
+
+
+class Message(Input):
+    conversation: Id
+    request: Id
+    text: str = Field(min_length=1, max_length=600)
+    case: Case
+    run: Id | None = None
+
+    @field_validator("text")
+    @classmethod
+    def check_text(cls, value):
+        if "sk-" in value or "OPENAI_API_KEY" in value:
+            raise ValueError("Не вставляйте ключи API в чат. Сообщение не сохранено.")
+        return value
+
+
+class Action(Input):
+    tool: Literal["preview_case", "solve_case", "get_current_model", "get_result",
+                  "get_history", "compare_results", "help"]
+    case: Case
+    compare: bool = False
+    parameter: str | None = None
+    template: bool = False
+
+
+class Experiment(Input):
+    tool: Literal["run_sweep", "check_convergence"]
+    plan: Sweep | Refinement
+
+
+class Clarify(ValueError):
+    """The request cannot be interpreted without more user input."""
