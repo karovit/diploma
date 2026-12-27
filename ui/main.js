@@ -1,6 +1,7 @@
+import {setupStudies} from './studies.js'
 import {show,num} from './plot.js'
 const $=id=>document.getElementById(id)
-let defaults, name, active, run, tab='view', busy=false
+let defaults, name, active, run, tab='view', busy=false, studies
 const fields=[
  ['Геометрия',['length_mm','Длина','мм'],['height_mm','Высота','мм'],['thickness_mm','Толщина','мм'],['diameter_mm','Диаметр','мм']],
  ['Материал',['E_MPa','Модуль Юнга','МПа'],['nu','Коэф. Пуассона','']],
@@ -49,6 +50,7 @@ function edit(reset=false){
   const err=validate(current())
   issue(err);$('submit').disabled=busy||!!err
   render(reset)
+  studies?.changed()
 }
 function metrics(items){
   $('metrics').innerHTML=items.map(([title,v,unit])=>'<div class="metric">'+title+
@@ -117,7 +119,7 @@ async function fetchJson(url,options){
   return result
 }
 async function solve(saved){
-  if(busy||validate(current()))return
+  if(busy||(!saved&&validate(current())))return
   busy=true;issue('')
   const controls=[...$('form').querySelectorAll('button,input,select')]
   controls.forEach(c=>c.disabled=true)
@@ -144,12 +146,14 @@ async function solve(saved){
 $('model').onchange=e=>load(defaults[e.target.value])
 $('inputs').oninput=()=>edit(true)
 $('reset').onclick=()=>load(defaults[name])
-$('form').onsubmit=e=>{e.preventDefault();solve()}
+$('form').onsubmit=e=>{e.preventDefault();if(!$('single').hidden)solve()}
 $('field').onchange=$('mesh').onchange=()=>render()
 $('tabs').onclick=e=>{if(e.target.dataset.tab){tab=e.target.dataset.tab;render(true)}}
 document.onclick=e=>{if(!e.target.closest('summary'))$('export').open=false}
 try{
   defaults=await fetchJson('/examples')
   load(defaults.plate_hole)
-  await solve(sessionStorage.getItem('latest'))
+  studies=setupStudies({current,validate,load,solve,fetchJson,busy:()=>busy})
+  if(!sessionStorage.getItem('study'))await solve(sessionStorage.getItem('latest'))
+  await studies.resume()
 }catch(e){issue(e.message)}

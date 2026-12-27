@@ -15,34 +15,88 @@ import webbrowser
 from pydantic import ValidationError
 
 from fem.materials import Case, examples
+from fem import studies
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT/"runs"/"interactive"
+STUDIES = ROOT/"runs"/"experiments"
 LOCK = threading.Lock()
+ACTIVE = None
 FILES = {"case.json", "summary.json", "view.json", "checks.csv", "report.png", "fields.npz"}
 
 
-def compute(case):
+def worker(case):
+    key = uuid.uuid4().hex
+    out = RUNS/key
+    out.mkdir(parents=True)
+    (out/"case.json").write_text(case.model_dump_json(indent=2))
+    env = dict(os.environ, MPLCONFIGDIR=str(ROOT/".venv"/"mpl-cache"))
+    try:
+        proc = subprocess.run([sys.executable, "-m", "fem.interactive", str(out)],
+                              cwd=ROOT, env=env, timeout=90)
+    except subprocess.TimeoutExpired:
+        raise ValueError("Превышено 90 секунд. Увеличьте шаг сетки.") from None
+    if proc.returncode:
+        if (out/"error.txt").exists():
+            raise ValueError((out/"error.txt").read_text())
+        raise ValueError("Решатель остановлен. Проверьте размеры модели и шаг сетки.")
+    return key, json.loads((out/"summary.json").read_text())
+
+
+def background(folder, state, points):
+    global ACTIVE
+    try:
+        studies.execute(folder, state, points, worker)
+    finally:
+        ACTIVE = None
+        LOCK.release()
+
+
+def submit(payload, series):
+    global ACTIVE
+    request = studies.PLAN.validate_json(payload) if series else Case.model_validate_json(payload)
     if not LOCK.acquire(blocking=False):
         raise ValueError("Уже идёт расчёт. Дождитесь его завершения.")
+    started = False
     try:
-        key = uuid.uuid4().hex
-        out = RUNS/key
-        out.mkdir(parents=True)
-        (out/"case.json").write_text(case.model_dump_json(indent=2))
-        env = dict(os.environ, MPLCONFIGDIR=str(ROOT/".venv"/"mpl-cache"))
-        try:
-            proc = subprocess.run([sys.executable, "-m", "fem.interactive", str(out)],
-                                  cwd=ROOT, env=env, timeout=90)
-        except subprocess.TimeoutExpired:
-            raise ValueError("Превышено 90 секунд. Увеличьте шаг сетки.") from None
-        if proc.returncode:
-            if (out/"error.txt").exists():
-                raise ValueError((out/"error.txt").read_text())
-            raise ValueError("Решатель остановлен. Проверьте размеры модели и шаг сетки.")
-        return key
+        if not series:
+            return worker(request)[0]
+        folder = STUDIES/uuid.uuid4().hex
+        state, points = studies.begin(folder, request)
+        ACTIVE = folder.name
+        threading.Thread(target=background, args=(folder, state, points), daemon=True).start()
+        started = True
+        return folder.name
     finally:
-        LOCK.release()
+        if not started:
+            ACTIVE = None
+            LOCK.release()
+
+
+def experiment(path):
+    result = json.loads(path.read_text())
+    if result["status"] == "running" and result["id"] != ACTIVE:
+        result["status"] = "interrupted"
+    return result
+
+
+def history():
+    runs, groups = [], []
+    for path in STUDIES.glob("*/experiment.json"):
+        if re.fullmatch("[a-f0-9]{32}", path.parent.name):
+            groups.append(experiment(path))
+    for path in RUNS.glob("*/summary.json"):
+        if not re.fullmatch("[a-f0-9]{32}", path.parent.name) or not (path.parent/"view.json").is_file():
+            continue
+        try:
+            summary = json.loads(path.read_text())
+            runs.append(dict(id=path.parent.name, case=summary["case"], created=summary["created"],
+                             **studies.metrics(summary)))
+        except (KeyError, ValueError):
+            continue
+    for items in (runs, groups):
+        items.sort(key=lambda item: item["created"], reverse=True)
+    return dict(runs=runs, studies=groups)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -71,8 +125,16 @@ class Handler(BaseHTTPRequestHandler):
         route = self.path.split("?")[0]
         if route == "/examples":
             return self.reply({k: v.model_dump() for k, v in examples(ROOT/"examples").items()})
+        if route == "/history":
+            return self.reply(history())
         download = None
-        if route in ("/", "/style.css", "/main.js", "/plot.js"):
+        study = re.fullmatch(r"/study/([a-f0-9]{32})/(experiment.json|series.csv)", route)
+        if study:
+            path = STUDIES/study[1]/study[2]
+            if path.name == "experiment.json" and path.is_file():
+                return self.reply(experiment(path))
+            download = "series.csv"
+        elif route in ("/", "/style.css", "/main.js", "/plot.js", "/studies.js", "/studies.css"):
             path = ROOT/"ui"/(route[1:] or "index.html")
         else:
             match = re.fullmatch(r"/run/([a-f0-9]{32})/([a-z.]+)", route)
@@ -87,14 +149,20 @@ class Handler(BaseHTTPRequestHandler):
                        file=download)
 
     def do_POST(self):
-        if not self.local() or self.path != "/solve" or self.headers.get_content_type() != "application/json":
+        stop = re.fullmatch(r"/study/([a-f0-9]{32})/stop", self.path)
+        if not self.local() or self.headers.get_content_type() != "application/json":
             return self.send_error(403)
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= 8192:
                 return self.send_error(413)
-            case = Case.model_validate_json(self.rfile.read(length))
-            self.reply({"id": compute(case)})
+            payload = self.rfile.read(length)
+            if stop and stop[1] == ACTIVE:
+                (STUDIES/stop[1]/"stop").touch()
+                return self.reply({"stopping": True})
+            if self.path not in ("/solve", "/study"):
+                return self.reply({"error": "Расчёт уже завершён."}, 409)
+            self.reply({"id": submit(payload, self.path == "/study")})
         except ValidationError as exc:
             detail = exc.errors()[0]["msg"].removeprefix("Value error, ")
             self.reply({"error": detail if re.search("[а-яА-Я]", detail) else

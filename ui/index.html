@@ -3,12 +3,17 @@
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Контур · Линейная статика</title>
-<link rel="stylesheet" href="/style.css"><script type="module" src="/main.js"></script>
+<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studies.css"><script type="module" src="/main.js"></script>
 </head>
 <body>
 <header>
   <svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="#5ce2cf" stroke-width="1.7" aria-hidden="true"><path d="M18 2 33 11v15L18 34 3 26V11ZM3 11l15 23 15-23H3l15-9v16l15 8M3 26l15-8"/></svg>
   <strong>Контур</strong><span class="slash">/</span> Линейная статика
+  <nav id="pages" aria-label="Разделы">
+    <button data-page="model" aria-pressed="true">Расчёт</button>
+    <button data-page="studies">Эксперименты</button>
+    <button data-page="history">История</button>
+  </nav>
   <button id="toForm">Параметры ↓</button><span class="local">МКЭ &nbsp; · &nbsp; 2D</span>
 </header>
 <main>
@@ -26,7 +31,7 @@
   <button class="primary" id="submit"><svg width="14" height="14" viewBox="0 0 16 16"><path fill="currentColor" d="M3 1v14l12-7z"/></svg><span>Рассчитать</span></button>
   </form>
 </aside>
-<section class="workspace">
+<section id="single" class="workspace">
 <div class="row head"><h1 id="title">Пластина с отверстием</h1><span id="status" role="status">Загрузка…</span></div>
 <div class="row tabs">
  <div id="tabs"><button data-tab="view">Поля</button><button data-tab="geometry">Схема</button><button data-tab="checks">Проверка</button></div>
@@ -53,5 +58,39 @@
 <div id="metrics"></div>
 <div class="row foot"><span id="note"></span><span id="timing"></span></div>
 </section>
+<section id="studies" class="workspace" hidden>
+  <div class="row head"><h1>Эксперименты</h1><span id="baseModel"></span></div>
+  <div class="row tabs" id="modes">
+    <button data-mode="sweep" aria-pressed="true">Серия расчётов</button>
+    <button data-mode="refine">Сходимость</button>
+  </div>
+  <form id="plan" class="panel">
+    <div id="controls"></div>
+    <p id="hint"></p>
+    <div class="row actions"><span id="count"></span>
+      <button class="primary" id="launch">Запустить эксперимент</button>
+      <button type="button" id="stop" hidden>Остановить после точки</button>
+    </div>
+    <p role="alert" id="studyError" hidden></p>
+  </form>
+  <section id="results" hidden>
+    <div class="row" id="resultHead"><h2 id="outcome"></h2><a id="csv" download>↓ Скачать CSV</a></div>
+    <progress id="progress"></progress>
+    <p id="conclusion"></p>
+    <div class="panel" id="graphPanel">
+      <div class="row"><b id="chartTitle">Зависимость</b><select id="metric" aria-label="Показатель графика"></select></div>
+      <div id="chart"></div>
+      <div class="row help"><span id="axis"></span><span>Выберите точку, чтобы открыть модель</span></div>
+    </div>
+    <div id="seriesTable" class="panel scroll"></div>
+  </section>
+</section>
 </main>
+<section id="archive" class="workspace" hidden>
+  <div class="row head"><h1>История</h1><button class="text" id="refresh">Обновить</button></div>
+  <div id="archiveTabs" class="tabs row"><button data-list="runs" aria-pressed="true">Расчёты</button><button data-list="studies">Эксперименты</button></div>
+  <p id="archiveMessage" role="status"></p>
+  <div id="comparison" class="panel scroll" hidden></div>
+  <div id="archiveList" class="panel scroll"></div>
+</section>
 </body></html>
