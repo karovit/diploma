@@ -1,34 +1,56 @@
 import {setupAssistant} from './agent.js'
 import {setupStudies} from './studies.js'
 import {show,num} from './plot.js'
+import {icon,settings} from './interface.js'
 const $=id=>document.getElementById(id)
-let assistant, defaults, name, active, run, tab='view', busy=false, studies
-const fields=[
- ['Геометрия',['length_mm','Длина','мм'],['height_mm','Высота','мм'],['thickness_mm','Толщина','мм'],['diameter_mm','Диаметр','мм']],
- ['Материал',['E_MPa','Модуль Юнга','МПа'],['nu','Коэф. Пуассона','']],
- ['Нагрузка',['force_N','Полная сила','Н']],
- ['Сетка',['bulk_mm','Общий шаг','мм'],['hole_mm','У отверстия','мм']]
-]
+let assistant, defaults, name, active, run, tab='geometry', busy=false, studies, grid
+const steps={
+  geometry:['Геометрия','cube'],material:['Материал','material'],grid:['Сетка','mesh'],
+  support:['Закрепление','support'],load:['Нагрузка','force'],view:['Результаты','chart'],checks:['Проверка','verify']
+}
+const groups=[['Модель','cube','geometry','material','grid'],['Граничные условия','analysis','support','load'],
+  ['Решение','solution','view','checks']]
+const fields={
+  geometry:[['length_mm','Длина','мм'],['height_mm','Высота','мм'],['thickness_mm','Толщина','мм'],['diameter_mm','Диаметр','мм']],
+  material:[['E_MPa','Модуль Юнга','МПа'],['nu','Коэф. Пуассона','']],
+  grid:[['bulk_mm','Общий шаг','мм'],['hole_mm','У отверстия','мм']],
+  load:[['force_N','Полная сила','Н']]
+}
+const keys=Object.keys(steps)
+$('tree').innerHTML=groups.map(([title,image,...list])=>'<details open><summary>'+icon('down')+icon(image)+title+'</summary>'+
+  list.map(k=>'<button type="button" data-step="'+k+'">'+icon(steps[k][1])+steps[k][0]+'<span>'+icon('check')+'</span></button>').join('')+'</details>').join('')
+$('fold').onclick=()=>{
+  const groups=[...$('tree').children],open=!groups.some(d=>d.open)
+  groups.forEach(d=>d.open=open)
+  $('fold').title=open?'Свернуть все группы':'Развернуть все группы'
+  $('fold').setAttribute('aria-label',$('fold').title)
+}
 function load(c){
   name=c.name
   $('model').value=name
-  $('title').textContent=$('model').selectedOptions[0].textContent
   const values={...c.mesh.geometry,...c.material,...c.mesh,...c}
-  $('inputs').innerHTML=fields.map(([group,...items])=>'<fieldset><legend>'+group+'</legend>'+
+  const beam=name==='beam'
+  const note={material:'Изотропный материал. Плоское напряжённое состояние.',
+    load:'Равномерно по правому торцу, '+(beam?'вниз по оси Y.':'вправо по оси X.')}
+  $('inputs').innerHTML=Object.entries(fields).map(([group,items])=>'<fieldset data-group="'+group+'">'+
     items.filter(([id])=>values[id]!=null).map(([id,title,unit])=>{
       const bounds=id==='nu'?'min="-0.999999" max="0.499999"':id==='force_N'?'min="0"':'min="0.000001"'
       return '<label>'+title+'<span class="box"><input id="'+id+'" type="number" step="any" required '+bounds+
         ' value="'+values[id]+'"><span>'+unit+'</span></span></label>'
-    }).join('')+'</fieldset>').join('')
-  $('inputs').querySelector('#force_N').closest('label').style.gridColumn='1 / -1'
-  edit(true)
+    }).join('')+(note[group]?'<p class="hint">'+note[group]+'</p>':'')+
+    (group==='grid'?'<button type="button" id="generate" class="secondary">'+icon('mesh')+'Построить сетку</button>':'')+'</fieldset>').join('')+
+    '<fieldset data-group="support"><label>Левый торец<select id="support" '+(beam?'disabled':'')+'>'+
+    (beam?'':'<option value="slide">Скользящая опора</option>')+
+    '<option value="fixed">Жёсткая заделка</option></select></label><p class="hint" id="supportNote"></p></fieldset>'
+  $('support').value=beam||c.clamp_left?'fixed':'slide'
+  $('generate').onclick=buildGrid
+  tab='geometry'
+  grid=null
+  edit()
 }
-$('toForm').onclick=()=>$('form').scrollIntoView({behavior:'smooth'})
-function scrollUp(){window.scrollTo({top:0,behavior:'smooth'})}
-$('toScheme').onclick=()=>{tab='geometry';render(true);scrollUp()}
 const val=id=>$(id)?.valueAsNumber??null
 function current(){
-  return {name,material:{E_MPa:val('E_MPa'),nu:val('nu')},force_N:val('force_N'),thickness_mm:val('thickness_mm'),
+  return {name,...(name!=='beam'&&$('support').value==='fixed'?{clamp_left:true}:{}),material:{E_MPa:val('E_MPa'),nu:val('nu')},force_N:val('force_N'),thickness_mm:val('thickness_mm'),
     mesh:{geometry:{length_mm:val('length_mm'),height_mm:val('height_mm'),diameter_mm:val('diameter_mm')},
     bulk_mm:val('bulk_mm'),hole_mm:val('hole_mm')}}
 }
@@ -42,20 +64,21 @@ function validate(c){
   if(d>=side)return 'Диаметр должен быть меньше длины и высоты пластины.'
   if(d&&c.mesh.hole_mm>Math.min(c.mesh.bulk_mm,(side-d)/4,Math.PI*d/16))
     return 'Уменьшите шаг сетки у отверстия.'
-  if(g.length_mm*g.height_mm/(c.mesh.hole_mm||c.mesh.bulk_mm)**2>500000)
+  if(Math.max(g.length_mm,g.height_mm)/c.mesh.bulk_mm>10000||g.length_mm*g.height_mm/(c.mesh.hole_mm||c.mesh.bulk_mm)**2>500000)
     return 'Сетка слишком мелкая. Увеличьте шаг.'
   return ''
 }
-function edit(reset=false){
-  active=null;run=null;tab='geometry'
+function edit(){
+  active=null;run=null;sessionStorage.removeItem('latest')
+  if(grid?.key!==JSON.stringify(current().mesh))grid=null
   const err=validate(current())
-  issue(err);$('submit').disabled=busy||!!err
-  render(reset)
+  issue(err)
+  render(true)
   studies?.changed()
 }
 function metrics(items){
-  $('metrics').innerHTML=items.map(([title,v,unit])=>'<div class="metric">'+title+
-    '<strong>'+num(v,5)+' <small>'+unit+'</small></strong></div>').join('')
+  $('metrics').innerHTML=items.map(([id,title,v,unit])=>'<div class="metric"><div class="mIcon">'+icon(id)+
+    '</div><div>'+title+'<strong>'+num(v,5)+' <small>'+unit+'</small></strong></div></div>').join('')
 }
 function table(headers,rows){
   return '<table><thead><tr>'+headers.map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+
@@ -72,6 +95,8 @@ function checks(s){
       ['Полное',num(m.nominal_gross_MPa),num(m.Kt_gross)],['Ослабленное',num(m.nominal_net_MPa),num(m.Kt_net)]])+
       '<p>На кромке σₓₓ сверху '+num(m.top_MPa,6)+' МПа, снизу '+num(m.bottom_MPa,6)+
       ' МПа. Для коэффициента взято среднее двух значений. Сходимость этой сетки отдельно не проверялась.</p>'
+  }else if(s.case.clamp_left&&name==='plate'){
+    html='<h2>Жёсткая заделка</h2><p>Формула для свободного поперечного сужения здесь неприменима.</p>'
   }else{
     html='<h2>Сравнение с аналитикой</h2>'+table(['Показатель','МКЭ','Формула','Разница, %'],
       Object.entries(s.checks).map(([key,m])=>[labels[key],num(m.fem,6),num(m.reference,6),
@@ -86,33 +111,64 @@ function checks(s){
 }
 function render(reset=false){
   assistant?.context()
-  const s=active?.summary, preview=tab==='geometry'
-  $('status').textContent=busy?'Расчёт…':s?'Рассчитано':'Предпросмотр'
-  $('status').classList.toggle('pending',!s)
-  document.querySelectorAll('#tabs button').forEach(btn=>{
-    btn.disabled=!s&&btn.dataset.tab!=='geometry'
-    btn.setAttribute('aria-pressed',btn.dataset.tab===tab)
+  const input=current(),invalid=validate(input),s=active?.summary, m=grid?.metrics
+  const result=tab==='view', verify=tab==='checks', fixed=$('support').value==='fixed'
+  $('supportNote').textContent=fixed?'На всём левом торце uₓ = uᵧ = 0.':'Слева uₓ = 0. В нижней левой точке также uᵧ = 0.'
+  $('status').textContent=busy|| (s?'Расчёт выполнен':invalid?'Проверьте данные':'Готово к расчёту')
+  $('status').classList.toggle('pending',!!busy||!!invalid)
+  $('pending').hidden=!busy&&!invalid
+  $('pending').textContent=busy||invalid
+  $('plot').hidden=!!invalid
+  $('form').querySelectorAll('fieldset').forEach(el=>el.hidden=el.dataset.group!==tab)
+  $('resultProps').hidden=!result
+  $('checkProps').hidden=!verify
+  $('checkProps').textContent='Реакции и невязки вычислены по текущей модели. Для оценки сходимости откройте «Эксперименты».'
+  $('stepLabel').textContent=steps[tab][0]
+  const next=keys[keys.indexOf(tab)+1]
+  $('next').hidden=verify||result
+  $('next').disabled=!!invalid||!!busy
+  $('next').innerHTML=(tab==='load'&&!s?'Рассчитать':next?steps[next][0]:'')+icon('arrow')
+  $('tree').querySelectorAll('button').forEach(btn=>{
+    const k=btn.dataset.step
+    btn.disabled=!!busy||(!s&&['view','checks'].includes(k))
+    btn.setAttribute('aria-current',k===tab?'step':'false')
+    btn.querySelector('span').hidden=btn.disabled||!!invalid||(k==='grid'&&!grid)
+    if(k===tab)btn.parentElement.open=true
   })
-  $('verification').hidden=tab!=='checks';$('viewer').hidden=tab==='checks'
-  $('field').hidden=preview;$('scheme').hidden=!preview;$('mesh').parentNode.hidden=preview
+  $('viewer').hidden=verify;$('verification').hidden=!verify
   $('export').hidden=!s;$('export').open=false
-  $('timing').textContent=s?num(s.mesh.triangles)+' эл.  ·  '+num(s.dof,8)+' DOF  ·  '+num(s.elapsed_s,3)+' с':''
-  $('note').textContent=!s?'Проверьте схему и запустите расчёт.':name==='beam'?
-    'Пики у углов заделки зависят от сетки.':'Плоское напряжённое состояние · элементы P2'
-  if(s){
-    const last=s.hole?['Kₜ по полному сечению',s.hole.Kt_gross,'']:
-      name==='beam'?['Прогиб торца',s.mean_end_along_force_mm,'мм']:['Удлинение',s.mean_end_along_force_mm,'мм']
-    metrics([['Макс. по Мизесу',s.max_vertex_mises_MPa,'МПа'],['Макс. перемещение',s.max_nodal_displacement_mm,'мм'],last])
-    if(tab==='checks')checks(s)
+  $('submit').disabled=!!busy||!!invalid||$('form').inert
+  $('submit').querySelector('span').textContent=busy||'Рассчитать'
+  $('generate').disabled=!!busy||!!invalid
+  $('projection').disabled=!result||$('field').value==='shape'
+  $('projection').setAttribute('aria-pressed',!$('projection').disabled&&angled)
+  $('timing').textContent=m?num(m.nodes,8)+' узлов   ·   '+num(m.triangles,8)+' эл.'+(s?'   ·   '+num(s.dof,8)+' DOF   ·   '+num(s.elapsed_s,3)+' с':''):''
+  $('note').textContent=fixed?'Пики напряжений у заделки зависят от сетки':'Плоское напряжённое состояние'
+  $('title').textContent=result?$('field').selectedOptions[0].textContent:steps[tab][0]
+  $('subtitle').textContent=result?'Статический анализ  /  '+($('field').value==='u'||$('field').value==='shape'?'мм':'МПа'):
+    ({geometry:'Размеры в миллиметрах',material:'Изотропная упругость',grid:m?'Треугольные элементы · P2':'Задайте шаг и постройте сетку',support:fixed?'Жёсткая заделка':'Скользящая опора',load:'Распределённая сила'})[tab]||''
+  $('legend').hidden=!result||!!invalid||!$('colorbar').checked
+  $('metrics').hidden=!!invalid
+  const g=input.mesh.geometry
+  if(s&&(result||verify)){
+    const last=s.hole?['focus','Коэффициент Kₜ',s.hole.Kt_gross,'']:
+      name==='beam'?['force','Прогиб торца',s.mean_end_along_force_mm,'мм']:['arrow','Удлинение',s.mean_end_along_force_mm,'мм']
+    metrics([['gauge','Макс. по Мизесу',s.max_vertex_mises_MPa,'МПа'],['move','Макс. перемещение',s.max_nodal_displacement_mm,'мм'],last])
+    if(verify)checks(s)
     $('downloads').innerHTML=[['report.png','Карты · PNG'],['checks.csv','Сравнение · CSV'],
       ['summary.json','Результаты · JSON'],['fields.npz','Поля · NPZ'],['case.json','Параметры · JSON']].map(
       ([file,title])=>'<a href="/run/'+run+'/'+file+'" download>'+title+'</a>').join('')
-  }else $('metrics').replaceChildren()
-  const input=current()
-  const invalid=!!validate(input)
-  $('stage').hidden=invalid;$('legend').hidden=invalid
-  if(tab!=='checks'&&!invalid)show({input,data:active,field:$('field').value,mesh:$('mesh').checked,preview},reset)
+  }else if(tab==='grid'&&m){
+    metrics([['focus','Узлы',m.nodes,''],['mesh','Элементы',m.triangles,''],['verify','Мин. качество',m.min_quality,'']])
+  }else if(tab==='material'){
+    metrics([['material','Модуль Юнга',input.material.E_MPa,'МПа'],['props','Коэф. Пуассона',input.material.nu,''],['cube','Толщина',input.thickness_mm,'мм']])
+  }else if(tab==='support'||tab==='load'){
+    metrics([['force','Полная сила',input.force_N,'Н'],['chart','По торцу',input.force_N/g.height_mm,'Н/мм'],['support','Длина торца',g.height_mm,'мм']])
+  }else metrics([['part','Длина',g.length_mm,'мм'],['move','Высота',g.height_mm,'мм'],['material','Толщина',input.thickness_mm,'мм']])
+  if(!verify&&!invalid)show({input,data:active,grid,field:$('field').value,mesh:$('mesh').checked,
+    preview:!result,tab,angled:angled&&!$('projection').disabled,extremes:$('extremes').checked,bar:!$('legend').hidden},reset)
 }
+let angled=true
 async function fetchJson(url,options){
   const res=await fetch(url,options)
   if(!res.headers.get('Content-Type')?.includes('application/json'))throw Error('Сервер недоступен. Перезапустите приложение.')
@@ -120,43 +176,76 @@ async function fetchJson(url,options){
   if(!res.ok)throw Error(result.error)
   return result
 }
+function lock(text=false){
+  busy=text
+  for(const id of ['model','reset','inputs'])$(id).inert=!!busy
+  for(const el of [$('reset'),$('model')])el.disabled=!!busy||$('form').inert
+  render(!text)
+}
+async function buildGrid(){
+  if(busy||validate(current()))return
+  const mesh=current().mesh
+  issue('');lock('Строим сетку…')
+  try{
+    const data=await fetchJson('/mesh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mesh)})
+    grid={...data,key:JSON.stringify(mesh)}
+    return true
+  }catch(e){issue(e.message);return false}
+  finally{lock()}
+}
+function step(k){
+  if(busy||!k)return
+  if($('single').hidden)studies.route('model')
+  tab=k;render(true)
+  if(innerWidth<=760){
+    if(k==='checks')document.body.classList.remove('drawer')
+    else $('properties').scrollIntoView({block:'nearest'})
+  }
+}
 async function solve(saved){
   if(busy||(!saved&&validate(current())))return
-  busy=true;issue('')
-  const controls=[...$('form').querySelectorAll('button,input,select')]
-  controls.forEach(c=>c.disabled=true)
-  $('submit').querySelector('span').textContent='Выполняется расчёт…'
-  render()
+  issue('');lock(saved?'Открываем…':'Расчёт…')
   try{
     const id=saved||(await fetchJson('/solve',{method:'POST',headers:{'Content-Type':'application/json'},
                      body:JSON.stringify(current())})).id
     const data=await fetchJson('/run/'+id+'/view.json')
     if(saved)load(data.summary.case)
     active=data;run=id;tab='view'
-    if(!saved)scrollUp()
+    grid={key:JSON.stringify(current().mesh),xy:data.xy,tri:data.tri,metrics:data.summary.mesh}
     sessionStorage.setItem('latest',id)
+    if(innerWidth<=760)document.body.classList.remove('drawer')
   }catch(e){
     sessionStorage.removeItem('latest')
     issue(e.message)
-  }finally{
-    busy=false
-    controls.forEach(c=>c.disabled=false)
-    $('submit').querySelector('span').textContent='Рассчитать'
-    render(true)
-  }
+  }finally{lock()}
 }
-$('model').onchange=e=>load(defaults[e.target.value])
-$('inputs').oninput=()=>edit(true)
-$('reset').onclick=()=>load(defaults[name])
-$('form').onsubmit=e=>{e.preventDefault();if(!$('single').hidden)solve()}
-$('field').onchange=$('mesh').onchange=()=>render()
-$('tabs').onclick=e=>{if(e.target.dataset.tab){tab=e.target.dataset.tab;render(true)}}
-document.onclick=e=>{if(!e.target.closest('summary'))$('export').open=false}
+$('tree').onclick=e=>step(e.target.closest('button')?.dataset.step)
+$('next').onclick=async()=>{
+  if(tab==='grid'&&!grid&&!await buildGrid())return
+  if(tab==='load'&&!active)return solve()
+  step(keys[keys.indexOf(tab)+1])
+}
+$('treeBtn').onclick=()=>document.body.classList.toggle(innerWidth<=760?'drawer':'noTree')
+$('wide').onclick=()=>document.body.classList.toggle('wide')
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('drawer','wide')})
+$('projection').onclick=()=>{angled=!angled;render(true)}
+$('model').onchange=e=>{if($('single').hidden)studies.route('model');load(defaults[e.target.value])}
+$('inputs').oninput=edit
+$('reset').onclick=()=>{studies.route('model');load(defaults[name]);if(innerWidth<=760)document.body.classList.add('drawer')}
+$('form').onsubmit=e=>{e.preventDefault();if(!$('single').hidden&&!$('form').inert)solve()}
+$('resultProps').onchange=()=>render(true)
+document.addEventListener('click',e=>{if(!e.target.closest('summary'))$('export').open=false})
+new MutationObserver(()=>{
+  for(const id of ['model','reset'])$(id).disabled=!!busy||$('form').inert
+  $('submit').disabled=!!busy||$('form').inert||!!validate(current())
+}).observe($('form'),{attributes:true,attributeFilter:['inert']})
+settings(fetchJson)
 try{
   defaults=await fetchJson('/examples')
+  const latest=sessionStorage.getItem('latest')
   load(defaults.plate_hole)
   studies=setupStudies({current,validate,load,solve,fetchJson,busy:()=>busy})
-  if(!sessionStorage.getItem('study'))await solve(sessionStorage.getItem('latest'))
+  if(!sessionStorage.getItem('study'))await solve(latest)
   await studies.resume()
   assistant=setupAssistant({current,validate,fetchJson,load,solve,studies,
     run:()=>run,busy:()=>busy})

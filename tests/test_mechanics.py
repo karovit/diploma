@@ -59,3 +59,17 @@ def test_unloaded_hole():
 def test_invalid_input(bad):
     with pytest.raises(ValidationError):
         sample(**bad)
+
+
+@pytest.mark.parametrize("name", ["plate", "plate_hole"])
+def test_left_clamp(name):
+    s = solve_case(sample(name, clamp_left=True))
+    assert not s.displacement[:, s.xy[0] == 0].any()
+    result = summarize(s)
+    assert result["reaction"]["Fx_N"] == pytest.approx(-10000)
+    assert result["reaction"]["M_origin_Nmm"] == pytest.approx(1000000)
+    assert result["case"]["clamp_left"]
+    if name == "plate":
+        assert not result["checks"]
+    else:
+        assert result["hole"]["Kt_gross"] > 1

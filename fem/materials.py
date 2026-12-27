@@ -30,6 +30,7 @@ class Load(Input):
 class Case(Load):
     name: Literal["plate", "plate_hole", "beam"]
     mesh: MeshSpec
+    clamp_left: bool = Field(default=False, exclude_if=lambda value: not value)
 
     @model_validator(mode="after")
     def validate_shape(self):

@@ -7,7 +7,7 @@ def boundary_conditions(case, basis):
     mesh = basis.mesh
     edge = FacetBasis(mesh, basis.elem, facets=mesh.boundaries["right"])
     bending = case.name == "beam"
-    if bending:
+    if bending or case.clamp_left:
         fixed = basis.get_dofs("left").all()
     else:
         origin, = np.flatnonzero(np.all(np.isclose(mesh.p, 0), axis=0))

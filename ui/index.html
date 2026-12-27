@@ -2,63 +2,100 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Контур · Линейная статика</title>
-<link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/studies.css"><link rel="stylesheet" href="/agent.css"><script type="module" src="/main.js"></script>
+<title>Диплом</title>
+<link rel="stylesheet" href="/studies.css"><link rel="stylesheet" href="/agent.css"><link rel="stylesheet" href="/style.css">
+<script type="module" src="/main.js"></script>
 </head>
-<body>
+<body data-page="model">
 <header>
-  <svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="#5ce2cf" stroke-width="1.7" aria-hidden="true"><path d="M18 2 33 11v15L18 34 3 26V11ZM3 11l15 23 15-23H3l15-9v16l15 8M3 26l15-8"/></svg>
-  <strong>Контур</strong><span class="slash">/</span> Линейная статика
+  <div class="brand"><svg width="32" height="33" viewBox="0 0 32 33" aria-hidden="true">
+    <path fill="#ffab35" d="M15.9 1 31 28H20L10.5 10.7Z"/>
+    <path fill="#ff762c" d="M9.4 12.6 17.8 28H1Z"/>
+    <path fill="#ffd38a" d="m16 1 3.7 6.7-5.4 9.8-3.8-6.8Z"/>
+  </svg>Диплом</div>
   <nav id="pages" aria-label="Разделы">
-    <button data-page="model" aria-pressed="true">Расчёт</button>
-    <button data-page="studies">Эксперименты</button>
-    <button data-page="history">История</button>
+    <button data-page="model" aria-pressed="true"><i data-icon="cube"></i>Модель</button>
+    <button data-page="studies"><i data-icon="flask"></i>Эксперименты</button>
+    <button data-page="history"><i data-icon="clock"></i>История</button>
   </nav>
-  <button id="toForm">Параметры ↓</button><button id="agentBtn" aria-expanded="false" aria-controls="assistant" disabled>
-    <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 3h14v11h-7l-5 3v-3H3z" stroke-linejoin="round"/><path d="M6 7h8M6 10h5"/></svg>
-    Агент</button>
+  <button id="settingsBtn" class="iconBtn" title="Настройки" aria-label="Настройки"><i data-icon="gear"></i></button>
+  <button id="agentBtn" aria-expanded="false" aria-controls="assistant" disabled><i data-icon="spark"></i>ИИ-агент</button>
 </header>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <form id="keyForm" autocomplete="off">
+    <div class="row"><h2 id="settingsTitle">Настройки</h2><button type="button" id="closeSettings" aria-label="Закрыть настройки" class="iconBtn"><i data-icon="close"></i></button></div>
+    <label for="keyValue">API-ключ OpenRouter</label>
+    <div class="keyBox"><i data-icon="key"></i><input id="keyValue" type="password" placeholder="Вставьте API-ключ" required maxlength="510" spellcheck="false" autocomplete="new-password"></div>
+    <p id="keyInfo" role="status"></p>
+    <p class="hint">Хранится на этом Mac в файле .env без шифрования. Сохранённое значение скрыто.</p>
+    <div class="row end"><button type="button" id="cancelSettings" class="secondary">Отмена</button><button class="primary" id="saveKey">Сохранить</button></div>
+  </form>
+</dialog>
+<div id="savedMessage" role="status" hidden>API-ключ сохранён</div>
+<div id="ribbon">
+  <button class="iconBtn" id="treeBtn" aria-label="Дерево проекта" title="Дерево проекта"><i data-icon="panel"></i></button>
+  <div class="modelPick"><i data-icon="part"></i>
+    <select id="model" aria-label="Расчётная модель" form="form">
+      <option value="plate_hole">Пластина с отверстием</option>
+      <option value="plate">Сплошная пластина</option>
+      <option value="beam">Консольная балка</option>
+    </select><i data-icon="down"></i>
+  </div>
+  <span class="analysisType">Линейная статика</span>
+  <button type="button" class="reset" id="reset" form="form" title="Вернуть исходные параметры"><i data-icon="reset"></i><span>Сбросить</span></button>
+  <details id="export"><summary aria-label="Экспорт"><i data-icon="download"></i><span>Экспорт</span><i data-icon="down"></i></summary><div id="downloads"></div></details>
+  <button class="primary" id="submit" form="form" aria-label="Рассчитать"><i data-icon="play"></i><span>Рассчитать</span></button>
+</div>
 <main>
-<aside>
-  <form id="form">
-  <div class="row"><h2>Параметры</h2><button type="button" class="text" id="reset">Сбросить</button></div>
-  <label>Расчётная модель<select id="model">
-    <option value="plate_hole">Пластина с отверстием</option>
-    <option value="plate">Сплошная пластина</option>
-    <option value="beam">Консольная балка</option>
-  </select></label>
-  <div id="inputs"></div>
-  <button type="button" id="toScheme">↑ Посмотреть схему</button>
-  <div id="error" role="alert" hidden></div>
-  <button class="primary" id="submit"><svg width="14" height="14" viewBox="0 0 16 16"><path fill="currentColor" d="M3 1v14l12-7z"/></svg><span>Рассчитать</span></button>
+<aside id="sidebar">
+  <form id="form" novalidate>
+    <div class="sectionHead"><h2>Дерево проекта</h2><button class="iconBtn" type="button" id="fold" title="Свернуть все группы" aria-label="Свернуть все группы"><i data-icon="fold"></i></button></div>
+    <nav id="tree" aria-label="Этапы расчёта"></nav>
+    <div id="properties">
+      <div class="sectionHead"><h2><i data-icon="props"></i>Свойства</h2><span id="stepLabel"></span></div>
+      <div class="propertyBody">
+        <div id="inputs"></div>
+        <div id="resultProps">
+          <label>Отображаемое поле<select id="field">
+            <option value="mises">Напряжение по Мизесу</option>
+            <option value="sigma_xx">Напряжение σₓₓ</option><option value="sigma_yy">Напряжение σᵧᵧ</option>
+            <option value="tau_xy">Касательное τₓᵧ</option>
+            <option value="u">Перемещение |u|</option><option value="shape">Деформированная форма</option>
+          </select></label>
+          <label class="switch">Сетка элементов<input type="checkbox" id="mesh" checked></label>
+          <label class="switch">Мин. и макс.<input type="checkbox" id="extremes" checked></label>
+          <label class="switch">Шкала значений<input type="checkbox" id="colorbar" checked></label>
+        </div>
+        <div id="checkProps" class="hint" hidden></div>
+        <button type="button" class="secondary" id="next"></button>
+      </div>
+    </div>
   </form>
 </aside>
-<section id="single" class="workspace">
-<div class="row head"><h1 id="title">Пластина с отверстием</h1><span id="status" role="status">Загрузка…</span></div>
-<div class="row tabs">
- <div id="tabs"><button data-tab="view">Поля</button><button data-tab="geometry">Схема</button><button data-tab="checks">Проверка</button></div>
- <details id="export"><summary>↓ &nbsp;Экспорт</summary><div id="downloads"></div></details>
-</div>
-<div class="panel">
- <div id="viewer">
- <div class="tools row">
-   <select id="field" aria-label="Отображаемая величина">
-   <option value="sigma_xx">Напряжение σₓₓ</option><option value="sigma_yy">Напряжение σᵧᵧ</option>
-   <option value="tau_xy">Касательное τₓᵧ</option><option value="mises">По Мизесу</option>
-   <option value="u">Перемещение |u|</option><option value="shape">Деформированная форма</option>
-   </select>
-   <b id="scheme">Схема нагружения</b>
-   <label class="checkbox"><input type="checkbox" id="mesh">Сетка</label>
-   <div class="zoom"><button id="minus" aria-label="Отдалить">−</button><button id="fit" title="Вписать модель">100%</button><button id="plus" aria-label="Приблизить">+</button></div>
- </div>
- <div id="stage"><canvas id="plot" aria-label="Интерактивная модель"></canvas><div id="tip" hidden></div>
- <div id="axes"><svg width="41" height="41" viewBox="0 0 41 41"><path d="M7 5v28h25m-4-4 4 4-4 4M3 9l4-4 4 4" fill="none" stroke="#48647a"/><text x="13" y="11">y</text><text x="34" y="35">x</text></svg></div></div>
- <div id="legend"></div>
- </div>
- <div id="verification" hidden></div>
-</div>
-<div id="metrics"></div>
-<div class="row foot"><span id="note"></span><span id="timing"></span></div>
+<section id="single">
+  <div id="viewer">
+    <div id="stage"><canvas id="plot" aria-label="Интерактивная модель"></canvas>
+      <div class="viewTitle"><h1 id="title"></h1><div id="subtitle"></div></div>
+      <div id="legend"></div>
+      <div id="viewTools">
+        <div class="stack">
+          <button id="fit" aria-label="Вписать модель" title="Вписать модель"><i data-icon="fit"></i></button>
+          <button id="plus" aria-label="Приблизить" title="Приблизить"><i data-icon="plus"></i></button>
+          <button id="minus" aria-label="Отдалить" title="Отдалить"><i data-icon="minus"></i></button>
+          <button id="pan" aria-label="Перемещение" title="Перемещение" aria-pressed="false"><i data-icon="hand"></i></button>
+        </div>
+        <div class="stack">
+          <button id="projection" aria-label="Объёмный вид" title="Объёмный вид / вид сверху" aria-pressed="true"><i data-icon="cube"></i></button>
+          <button id="wide" aria-label="Развернуть рабочую область" title="Развернуть рабочую область"><i data-icon="expand"></i></button>
+        </div>
+      </div>
+      <div id="axes"></div><div id="ruler"></div>
+      <div id="tip" hidden></div>
+      <div id="pending" hidden role="status"></div>
+    </div>
+  </div>
+  <div id="verification" hidden></div>
+  <div id="metrics"></div>
 </section>
 <section id="studies" class="workspace" hidden>
   <div class="row head"><h1>Эксперименты</h1><span id="baseModel"></span></div>
@@ -88,6 +125,8 @@
   </section>
 </section>
 </main>
+<div id="error" role="alert" hidden></div>
+<footer><span id="status" role="status">Загрузка…</span><span id="note"></span><span id="timing"></span><span class="units">мм · Н · МПа</span></footer>
 <section id="archive" class="workspace" hidden>
   <div class="row head"><h1>История</h1><button class="text" id="refresh">Обновить</button></div>
   <div id="archiveTabs" class="tabs row"><button data-list="runs" aria-pressed="true">Расчёты</button><button data-list="studies">Эксперименты</button></div>
@@ -102,11 +141,11 @@
     </div>
     <div class="row"><select id="provider" aria-label="Режим агента">
       <option value="local">Локальные команды</option>
-      <option value="openrouter">OpenRouter · бесплатно</option>
+      <option value="openrouter">LLM через API</option>
     </select><button class="text" id="newChat">Новый чат</button></div>
     <div id="cloudNote" class="chatNote" hidden>
       Текст запроса и параметры формы получит бесплатная модель через OpenRouter. Расчёт останется на Mac.
-      <div class="row"><span id="keyStatus" role="status"></span><button class="text" id="recheck">Обновить</button></div>
+      <div class="row"><span id="keyStatus" role="status"></span><button class="text" id="recheck">Настройки</button></div>
     </div>
     <div id="context"></div>
   </div>

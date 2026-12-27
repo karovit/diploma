@@ -25,7 +25,10 @@ def summarize(s):
                   max_vertex_mises_MPa=float(s.fields["mises"].max()),
                   reaction=dict(Fx_N=float(rx), Fy_N=float(ry), M_origin_Nmm=float(moment)),
                   imbalance=s.balance)
-    if case.name == "plate":
+    if case.name == "plate" and case.clamp_left:
+        # Free lateral contraction is prevented. The uniaxial reference no longer applies.
+        result["checks"] = {}
+    elif case.name == "plate":
         nominal = force/(t*h)
         # Area mean of affine stress, integrated exactly by vertex average.
         a, b, c = s.mesh.p.T[s.mesh.t.T].transpose(1, 0, 2)

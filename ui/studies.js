@@ -67,6 +67,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
       configure(study.plan)
       syncing=false
     }
+    document.body.classList.remove('wide','drawer')
     page=to;document.body.dataset.page=to
     pressed('pages','page',to)
     $('single').hidden=to!=='model';$('studies').hidden=to!=='studies'
@@ -76,7 +77,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
     if(to==='studies'&&!study)hint()
     window.scrollTo(0,0)
   }
-  $('pages').onclick=e=>{if(e.target.dataset.page)route(e.target.dataset.page)}
+  $('pages').onclick=e=>{const page=e.target.closest('[data-page]')?.dataset.page;if(page)route(page)}
   function clear(){
     if(running())return
     study=null
@@ -304,7 +305,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
         r.rows.length+' / '+r.total,statuses[r.status],'<button data-study="'+r.id+'">Открыть</button>']
       const c=r.case,g=c.mesh.geometry
       return ['<input type="checkbox" aria-label="Сравнить '+r.id.slice(0,6)+'" value="'+r.id+'" '+(chosen.has(r.id)?'checked':'')+'>',
-        names[c.name]+' · '+r.id.slice(0,6)+'<div class="sub">'+date(r.created)+' · '+[g.length_mm,g.height_mm,c.thickness_mm].map(fmt).join(' × ')+
+        names[c.name]+(c.clamp_left?' · заделка':'')+' · '+r.id.slice(0,6)+'<div class="sub">'+date(r.created)+' · '+[g.length_mm,g.height_mm,c.thickness_mm].map(fmt).join(' × ')+
         (g.diameter_mm?' · Ø '+fmt(g.diameter_mm):'')+'</div>',fmt(c.force_N),fmt(r.bulk),fmt(r.mises),fmt(r.displacement),
         action(r.id,'Открыть')+'<button data-repeat="'+r.id+'">Повторить</button>']
     })):'<p>Здесь появятся сохранённые результаты.</p>'

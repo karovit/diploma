@@ -24,10 +24,10 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   let turnsShown=[]
   const cloud=()=>provider.value==='openrouter'
   async function checkKey(){
-    $('keyStatus').textContent='Проверяю файл .env…'
+    $('keyStatus').textContent='Проверяю настройки…'
     try{
       const config=await fetchJson('/agent/config')
-      $('keyStatus').textContent=config.openrouter?'Ключ найден · openrouter/free':'Добавьте OPENROUTER_API_KEY в .env'
+      $('keyStatus').textContent=config.openrouter?'Ключ найден · openrouter/free':'Добавьте ключ в настройках'
     }catch(e){$('keyStatus').textContent=e.message}
   }
   provider.onchange=()=>{
@@ -36,7 +36,8 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     if(cloud())checkKey()
     paint(turnsShown)
   }
-  $('recheck').onclick=checkKey
+  $('recheck').onclick=()=>$('settingsBtn').click()
+  document.addEventListener('keySaved',()=>{if(cloud())checkKey()})
   const storage=()=>localStorage.setItem('kontur-chat',id)
   const post=(url,body)=>fetchJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   function error(msg=''){

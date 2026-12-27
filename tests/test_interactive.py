@@ -26,3 +26,14 @@ def test_interactive_output(name, tmp_path):
         np.testing.assert_array_equal(data["uv"], archive["displacement_mm"].T.ravel())
     assert name in (tmp_path/"checks.csv").read_text()
     assert (tmp_path/"report.png").read_bytes().startswith(b"\x89PNG")
+
+
+def test_mesh_without_solve(monkeypatch, tmp_path):
+    import app
+    monkeypatch.setattr(app, "RUNS", tmp_path)
+    spec = examples()["plate_hole"].mesh
+    view = app.mesh_preview(spec.model_dump_json().encode())
+    assert len(view["tri"]) == view["metrics"]["triangles"]*3
+    assert len(view["xy"]) == view["metrics"]["nodes"]*2
+    assert max(view["tri"]) < view["metrics"]["nodes"]
+    assert not list(tmp_path.iterdir())

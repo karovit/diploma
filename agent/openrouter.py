@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import re
 import ssl
+from tempfile import NamedTemporaryFile
+from threading import Lock
 from typing import Literal
 from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, Request, build_opener
@@ -21,6 +23,42 @@ MODEL = "openrouter/free"
 INVALID = "OpenRouter не вернул одну корректную команду. Уточните задачу или выберите локальный режим."
 
 
+_settings_lock = Lock()
+_KEY = re.compile(r"sk-or-[a-zA-Z0-9_-]{1,500}")
+
+
+def save_key(payload):
+    """Never return the key, even when the input or local file is invalid."""
+    try:
+        body = json.loads(payload)
+    except (ValueError, RecursionError):
+        raise ValueError("Проверьте формат запроса.") from None
+    if (not isinstance(body, dict) or set(body) != {"key"} or
+            not isinstance(body["key"], str) or not _KEY.fullmatch(body["key"].strip())):
+        raise ValueError("Вставьте API-ключ OpenRouter целиком. Он начинается с sk-or-.")
+    if "OPENROUTER_API_KEY" in os.environ:
+        raise ValueError("Ключ задан в окружении сервера. Уберите переменную перед сменой ключа.")
+    with _settings_lock:
+        temp = None
+        try:
+            if ENV_FILE.is_symlink():
+                raise OSError
+            old = ENV_FILE.read_text(encoding="utf-8-sig") if ENV_FILE.exists() else ""
+            lines = [line for line in old.splitlines()
+                     if not re.match(r"^\s*OPENROUTER_API_KEY\s*=", line)]
+            lines.append("OPENROUTER_API_KEY=" + body["key"].strip())
+            with NamedTemporaryFile("w", dir=ENV_FILE.parent, prefix=".env.", encoding="utf-8",
+                                    delete=False) as file:
+                temp = Path(file.name)
+                file.write("\n".join(lines) + "\n")
+            temp.replace(ENV_FILE)
+        except (OSError, UnicodeError):
+            raise ValueError("Не удалось сохранить ключ в локальном файле .env.") from None
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+
 def api_key():
     value = os.getenv("OPENROUTER_API_KEY")
     if value is None:
@@ -32,7 +70,7 @@ def api_key():
                     break
         except (OSError, UnicodeError):
             return None
-    if value and re.fullmatch(r"sk-or-[a-zA-Z0-9_-]+", value.strip()):
+    if value and _KEY.fullmatch(value.strip()):
         return value.strip()
     return None
 
@@ -140,7 +178,7 @@ def decode(response, case):
 def request_plan(payload):
     key = api_key()
     if not key:
-        raise Clarify("Сохраните ключ OpenRouter в .env после OPENROUTER_API_KEY= и повторите запрос.")
+        raise Clarify("Добавьте API-ключ OpenRouter в настройках и повторите запрос.")
     req = Request(ENDPOINT, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
     req.add_unredirected_header("Authorization", "Bearer " + key)
     try:
@@ -153,7 +191,7 @@ def request_plan(payload):
             response = json.loads(result.read(512_000))
     except HTTPError as exc:
         messages = {
-            401: "OpenRouter отклонил ключ. Проверьте .env и статус ключа.",
+            401: "OpenRouter отклонил ключ. Проверьте настройки и статус ключа.",
             402: "OpenRouter ограничил доступ. Проверьте лимиты аккаунта. Платная модель не выбрана.",
             403: "OpenRouter запретил запрос. Проверьте доступ и настройки конфиденциальности.",
             404: "Нет подходящей бесплатной модели. Проверьте настройки провайдеров OpenRouter.",

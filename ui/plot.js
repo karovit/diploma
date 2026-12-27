@@ -1,6 +1,6 @@
 const canvas=document.querySelector('#plot'), ctx=canvas.getContext('2d')
 const legend=document.querySelector('#legend'), tip=document.querySelector('#tip')
-const palette=['#183679','#185dbe','#148dc5','#18b4b3','#55cda0','#b1df76','#f3dd55','#f7a639','#ed592d','#b21837']
+const palette=['#182187','#1645d8','#087dff','#02b7fc','#00d9d3','#21d790','#84de49','#e0ec30','#ffcf15','#ff7a11','#f1390c','#bd1023']
 const colors=palette.map(c=>[1,3,5].map(i=>parseInt(c.slice(i,i+2),16)))
 const lut=Array.from({length:1024},(_,n)=>{
   const p=n/1023*(colors.length-1), a=Math.min(colors.length-2,Math.floor(p))
@@ -39,51 +39,125 @@ function drawReference(path){
   ctx.stroke(path)
   ctx.restore()
 }
+function wire(data,xy,color,width){
+  ctx.beginPath()
+  for(let k=0;k<data.tri.length;k+=3){
+    for(let j=0;j<3;j++){
+      const i=2*data.tri[k+j]
+      if(!j)ctx.moveTo(xy[i]/ratio,xy[i+1]/ratio)
+      else ctx.lineTo(xy[i]/ratio,xy[i+1]/ratio)
+    }
+    ctx.closePath()
+  }
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.stroke()
+}
+function marker(x,y,v,high,w,h){
+  if(x<0||x>w||y<0||y>h)return
+  ctx.save()
+  const color=high?'#d93f37':'#2458bc',text=(high?'Макс.  ':'Мин.  ')+num(v,4)
+  ctx.font='600 12px -apple-system, sans-serif'
+  const len=ctx.measureText(text).width+20
+  const right=high?x+len+50<w:x-len-50<65
+  const left=Math.min(w-len-4,Math.max(5,x+(right?1:-1)*Math.min(60,w*.06)-(right?0:len)))
+  const narrow=innerWidth<=760
+  const cy=Math.max(narrow&&state.bar?120:62,Math.min(h-(narrow?70:25),y+(high?-1:1)*Math.min(86,h*.16)))
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(right?left+5:left+len-5,cy)
+  ctx.lineWidth=2.5;ctx.strokeStyle='white';ctx.stroke()
+  ctx.lineWidth=1.2;ctx.strokeStyle=color;ctx.stroke()
+  ctx.beginPath();ctx.arc(x,y,4.5,0,2*Math.PI);ctx.fillStyle=color;ctx.fill()
+  ctx.strokeStyle='white';ctx.lineWidth=1.8;ctx.stroke()
+  ctx.beginPath();ctx.roundRect(left,cy-13,len,26,5)
+  ctx.shadowColor='#112b5244';ctx.shadowBlur=7;ctx.shadowOffsetY=2;ctx.fillStyle='white';ctx.fill()
+  ctx.shadowBlur=0;ctx.shadowOffsetY=0;ctx.fillStyle=color;ctx.fillText(text,left+10,cy+4)
+  ctx.restore()
+}
+function decorations(a,b,c,d){
+  const axis=(dx,dy,text,color)=>'<path d="M35 43l'+dx+' '+dy+'" stroke="'+color+'" stroke-width="2"/><path transform="translate('+(35+dx)+' '+(43+dy)+') rotate('+(Math.atan2(dy,dx)*180/Math.PI)+')" d="M4 0-4-3V3Z" fill="'+color+'"/><text x="'+(35+dx*1.36)+'" y="'+(47+dy*1.36)+'" fill="'+color+'">'+text+'</text>'
+  $('axes').innerHTML='<svg width="94" height="84" text-anchor="middle">'+axis(31*a,31*b,'X','#de4b47')+axis(28*c,28*d,'Y','#169264')+(b?axis(0,23,'Z','#3161c8'):'')+'<circle cx="35" cy="43" r="3" fill="#42516b"/></svg>'
+  const px=scale*Math.hypot(a,b),base=10**Math.floor(Math.log10(110/px))
+  const mm=base*([5,2,1].find(t=>t*base*px<=110)||1)
+  $('ruler').innerHTML='<span>'+num(mm)+' мм</span><b style="width:'+mm*px+'px"></b>'
+}
+const $=id=>document.getElementById(id)
 function draw(){
-  if(!state || !canvas.clientWidth) return
-  const {input,data,field,mesh,preview}=state
-  const g=input.mesh.geometry, L=g.length_mm,H=g.height_mm
+  if(!state||!canvas.clientWidth||!canvas.clientHeight)return
+  const {input,data,grid,field,mesh,preview,tab,angled,extremes,bar}=state
+  const g=input.mesh.geometry,L=g.length_mm,H=g.height_mm
   const w=canvas.clientWidth,h=canvas.clientHeight
   ratio=Math.min(2,window.devicePixelRatio||1)
   canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
-  const W=canvas.width, B=canvas.height
+  const W=canvas.width,B=canvas.height
   ctx.setTransform(ratio,0,0,ratio,0,0)
   const shape=!preview&&field==='shape'
   const amplitude=shape&&data.summary.max_nodal_displacement_mm ? .06*L : 0
-  const amp=amplitude ? amplitude/data.summary.max_nodal_displacement_mm : 0
-  scale=Math.min(w*.81/L,h*.80/H,h*.94/(H+2*amplitude))*zoom
-  origin=[w/2+pan[0],h/2+pan[1]]
-  const x=v=>origin[0]+(v-L/2)*scale,y=v=>origin[1]-(v-H/2)*scale
-  document.querySelector('#fit').textContent=Math.round(100*zoom)+'%'
+  const amp=amplitude?amplitude/data.summary.max_nodal_displacement_mm:0
+  // Project the 2D plane, keeping the same transform for mesh, contours and probes.
+  const [a,b,c,d]=angled?[.90,-.30,-.435,-.62]:[1,0,0,-1]
+  const narrow=innerWidth<=760
+  const pad=!preview&&bar&&!narrow ? 55 : 0
+  const availableHeight=narrow?Math.max(50,h-(bar?176:130)):h*.72
+  scale=Math.min((w-2*pad)*(preview ? .76 : .86)/(a*L-c*H),
+    availableHeight/(-b*L-d*H+2*amplitude+(angled?input.thickness_mm*.7:0)))*zoom
+  origin=[w/2+pad*.68+pan[0],h*.51+(narrow&&bar?21:0)+pan[1]]
+  const x=(u,v=H/2)=>origin[0]+((u-L/2)*a+(v-H/2)*c)*scale
+  const y=(v,u=L/2)=>origin[1]+((u-L/2)*b+(v-H/2)*d)*scale
+  decorations(a,b,c,d)
   tip.hidden=true;samples=null
+  $('fit').title='Вписать модель · '+Math.round(100*zoom)+'%'
   if(preview){
     const beam=input.name==='beam'
     const path=referencePath(g,x,y,scale)
-    ctx.fillStyle='#e3eef6';ctx.fill(path,'evenodd');ctx.strokeStyle='#285675';ctx.stroke(path)
-    ctx.strokeStyle='#00796e';ctx.lineWidth=4
-    ctx.beginPath();ctx.moveTo(x(0),y(0));ctx.lineTo(x(0),y(H));ctx.stroke()
-    if(!beam){ctx.beginPath();ctx.arc(x(0),y(0),5,0,2*Math.PI);ctx.fillStyle='#00796e';ctx.fill()}
-    ctx.fillStyle='#294962';ctx.textAlign='center';ctx.font='13px sans-serif'
-    ctx.fillText(num(L)+' × '+num(H)+' мм'+(g.diameter_mm?'   Ø '+num(g.diameter_mm):''),x(L/2),y(H)-12)
-    if(input.force_N){
-      const n=beam?1:5
-      for(let i=0;i<n;i++){
-        ctx.save();ctx.translate(x(L)+5,y(H*(i+.5)/n));if(beam)ctx.rotate(Math.PI/2)
-        const len=Math.min(35,w*.07)
-        ctx.fillStyle='#da5423';ctx.fillRect(0,-1,len-6,2)
-        ctx.beginPath();ctx.moveTo(len,0);ctx.lineTo(len-8,5);ctx.lineTo(len-8,-5);ctx.fill();ctx.restore()
+    const grad=ctx.createLinearGradient(0,y(H),0,y(0))
+    grad.addColorStop(0,'#d7e5f4');grad.addColorStop(1,'#abc2dd')
+    ctx.fillStyle=grad;ctx.fill(path,'evenodd');ctx.strokeStyle='#3c6393';ctx.lineWidth=1.4;ctx.stroke(path)
+    if(grid&&tab==='grid'){
+      const xy=grid.xy.map((v,i)=>ratio*(i%2?y(v):x(v)))
+      wire(grid,xy,'#2d5278',.75)
+    }
+    if(tab==='load'||tab==='support'){
+      ctx.strokeStyle='#087961';ctx.lineWidth=4
+      ctx.beginPath();ctx.moveTo(x(0),y(0));ctx.lineTo(x(0),y(H));ctx.stroke()
+      ctx.lineWidth=1.4
+      for(let z=y(H);z<y(0);z+=9){
+        ctx.beginPath();ctx.moveTo(x(0)-2,z);ctx.lineTo(x(0)-11,z+7);ctx.stroke()
+      }
+      if(!beam&&!input.clamp_left){ctx.beginPath();ctx.arc(x(0),y(0),5,0,2*Math.PI);ctx.fillStyle='#00796e';ctx.fill()}
+      if(tab==='load'&&input.force_N){
+        const n=beam?1:5
+        for(let i=0;i<n;i++){
+          ctx.save();ctx.translate(x(L)+5,y(H*(i+.5)/n));if(beam)ctx.rotate(Math.PI/2)
+          const len=Math.min(41,w*.075)
+          ctx.fillStyle='#e45125';ctx.fillRect(0,-1,len-6,2)
+          ctx.beginPath();ctx.moveTo(len,0);ctx.lineTo(len-8,5);ctx.lineTo(len-8,-5);ctx.fill();ctx.restore()
+        }
+        ctx.fillStyle='#b73a12';ctx.font='600 13px sans-serif';ctx.textAlign='right'
+        ctx.fillText(num(input.force_N)+' Н',x(L)+18,y(H)-12)
       }
     }
-    legend.innerHTML=(beam?'Заделка слева. Нагрузка вниз':'Слева uₓ = 0, внизу слева uᵧ = 0. Нагрузка вправо')+
-      '<br>Сила '+num(input.force_N)+' Н распределена по правому торцу'
+    if(tab==='geometry'){
+      ctx.strokeStyle='#516985';ctx.fillStyle='#263e5a';ctx.lineWidth=1;ctx.font='13px sans-serif';ctx.textAlign='center'
+      function dimension(len,text){
+        ctx.beginPath()
+        for(const i of [0,len]){ctx.moveTo(i,0);ctx.lineTo(i,-30);ctx.moveTo(i-4,-17);ctx.lineTo(i+4,-25)}
+        ctx.moveTo(0,-21);ctx.lineTo(len,-21);ctx.stroke()
+        ctx.fillText(text,len/2,-28)
+      }
+      ctx.save();ctx.translate(x(0),y(H));dimension(L*scale,num(L));ctx.restore()
+      ctx.save();ctx.translate(x(0),y(0));ctx.rotate(-Math.PI/2);dimension(H*scale,num(H));ctx.restore()
+      if(g.diameter_mm){
+        const r=g.diameter_mm*scale/2
+        ctx.translate(x(L/2)+.707*r,y(H/2)-.707*r);ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(26,-26);ctx.lineTo(85,-26);ctx.stroke()
+        ctx.fillText('Ø '+num(g.diameter_mm),55,-32)
+      }
+    }
     return
   }
   const disp=field==='shape'||field==='u'
   const tri=disp?data.fine:data.tri
   const xy=new Float64Array(data.xy.length)
   for(let i=0;i<xy.length;i+=2){
-    xy[i]=ratio*x(data.xy[i]+amp*data.uv[i])
-    xy[i+1]=ratio*y(data.xy[i+1]+amp*data.uv[i+1])
+    const u=data.xy[i]+amp*data.uv[i],v=data.xy[i+1]+amp*data.uv[i+1]
+    xy[i]=ratio*x(u,v);xy[i+1]=ratio*y(v,u)
   }
   const values=disp?tri.map(k=>Math.hypot(data.uv[2*k],data.uv[2*k+1])):data.values[field]
   unit=disp?'мм':'МПа'
@@ -114,25 +188,40 @@ function draw(){
     }
   }
   ctx.putImageData(image,0,0)
-  if(mesh){
-    ctx.beginPath()
-    for(let k=0;k<data.tri.length;k+=3){
-      for(let j=0;j<3;j++){
-        const i=2*data.tri[k+j]
-        if(!j)ctx.moveTo(xy[i]/ratio,xy[i+1]/ratio)
-        else ctx.lineTo(xy[i]/ratio,xy[i+1]/ratio)
-      }
-      ctx.closePath()
+  if(angled){
+    // Extrude the visible sides for depth only. All colours on the top face are FEM values.
+    const depth=scale*input.thickness_mm*.72
+    const corner=(u,v,dz=0)=>[x(u,v),y(v,u)+dz]
+    const face=(u,v,r,t,color)=>{
+      ctx.beginPath()
+      for(const pt of [corner(u,v),corner(r,t),corner(r,t,depth),corner(u,v,depth)])ctx.lineTo(...pt)
+      ctx.closePath();ctx.fillStyle=color;ctx.fill()
     }
-    ctx.strokeStyle='rgba(6,26,50,.55)';ctx.lineWidth=.6;ctx.stroke()
+    face(0,0,L,0,'#456384')
+    face(L,0,L,H,'#6680a0')
+    if(g.diameter_mm){
+      ctx.save()
+      ctx.translate(...origin);ctx.transform(a,b,c,d,0,0)
+      const radius=scale*g.diameter_mm/2
+      ctx.beginPath();ctx.arc(0,0,radius,0,Math.PI*2);ctx.clip()
+      const det=a*d-b*c
+      ctx.beginPath();ctx.arc(-c*depth/det,a*depth/det,radius,0,Math.PI*2)
+      ctx.rect(-2*radius,-2*radius,4*radius,4*radius)
+      ctx.fillStyle='#183a68';ctx.fill('evenodd');ctx.restore()
+    }
   }
+  if(mesh)wire(data,xy,'rgba(5,28,70,.48)',.55)
   if(shape)drawReference(referencePath(g,x,y,scale))
-  const ticks=Array.from({length:6},(_,i)=>'<span>'+num(lo+(hi-lo)*i/5)+'</span>').join('')
-  const key=shape?'<span class="reference-key">Исходная форма</span> · '+
-    (amp?'Масштаб формы ×'+num(amp):'Формы совпадают')+' · ':''
-  legend.innerHTML=key+unit+
-    (flat?'<div class="scale" style="background:#189598"></div>Однородное поле · '+num(constant):
-    '<div class="scale" style="background:linear-gradient(90deg,'+palette.join(',')+')"></div><div class="ticks row">'+ticks+'</div>')
+  if(!flat&&extremes&&(!narrow||h>270)){
+    for(const value of [lo,hi]){
+      const i=2*tri[values.indexOf(value)]
+      marker(xy[i]/ratio,xy[i+1]/ratio,value,value===hi,w,h)
+    }
+  }
+  const ticks=Array.from({length:9},(_,i)=>'<span>'+num(hi-(hi-lo)*i/8,4)+'</span>').join('')
+  legend.innerHTML=flat?'<b>'+num(constant)+' '+unit+'</b>':
+    '<div class="scale" style="background:linear-gradient('+(narrow?90:0)+'deg,'+palette.join(',')+')"></div><div class="ticks">'+ticks+'</div>'
+  if(shape)$('subtitle').textContent='мм · Пунктир — исходная форма · '+(amp?'Масштаб ×'+num(amp):'Формы совпадают')
 }
 let frame
 function queue(){cancelAnimationFrame(frame);frame=requestAnimationFrame(draw)}
@@ -147,13 +236,18 @@ document.querySelector('#minus').onclick=()=>resize(1/1.5)
 canvas.onwheel=e=>{
   e.preventDefault();resize(e.deltaY>0?1/1.15:1.15,e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2)
 }
+$('pan').onclick=()=>{
+  const on=$('pan').getAttribute('aria-pressed')!=='true'
+  $('pan').setAttribute('aria-pressed',on)
+  canvas.style.cursor=on?'grab':'crosshair'
+}
 canvas.onpointerdown=e=>{
   canvas.setPointerCapture(e.pointerId);drag=[e.clientX-pan[0],e.clientY-pan[1]]
 }
 canvas.onlostpointercapture=()=>drag=null
 canvas.onpointerleave=()=>tip.hidden=true
 canvas.onpointermove=e=>{
-  if(drag&&zoom>1){pan=[e.clientX-drag[0],e.clientY-drag[1]];queue();return}
+  if(drag&&(zoom>1||$('pan').getAttribute('aria-pressed')==='true')){pan=[e.clientX-drag[0],e.clientY-drag[1]];queue();return}
   const v=samples?.[Math.floor(e.offsetY*ratio)*canvas.width+Math.floor(e.offsetX*ratio)]
   tip.hidden=!Number.isFinite(v)
   if(!tip.hidden){

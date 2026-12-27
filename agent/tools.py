@@ -32,6 +32,8 @@ def describe(c):
     parts = [NAMES[c.name], f"{fmt(g.length_mm)} × {fmt(g.height_mm)} × {fmt(c.thickness_mm)} мм"]
     if g.diameter_mm:
         parts.append(f"Ø {fmt(g.diameter_mm)} мм")
+    if c.clamp_left and c.name != "beam":
+        parts.append("Заделка слева")
     direction = "вниз" if c.name == "beam" else "вправо"
     grid = fmt(c.mesh.bulk_mm) + (" / " + fmt(c.mesh.hole_mm) if c.mesh.hole_mm else "")
     return " · ".join(parts) + (f"\nСила {fmt(c.force_N)} Н {direction}. E = {fmt(c.material.E_MPa)} МПа, "

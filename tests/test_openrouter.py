@@ -34,7 +34,7 @@ def test_local_by_default_and_config_reload(monkeypatch):
     case = examples()["beam"]
     msg = Message(request="1"*32, conversation="2"*32, text="Покажи параметры", case=case)
     assert configured_planner(msg.provider).plan(msg.text, case).tool == "get_current_model"
-    with pytest.raises(Clarify, match="OPENROUTER_API_KEY"):
+    with pytest.raises(Clarify, match="API-ключ"):
         api.OpenRouterPlanner().plan(msg.text, case)
     api.ENV_FILE.write_text("# test\nOPENROUTER_API_KEY='sk-or-test-local'\n")
     assert api.api_key() == "sk-or-test-local"
@@ -124,3 +124,48 @@ def test_failure_sanitized(monkeypatch, err, match):
     with pytest.raises(Clarify, match=match) as caught:
         api.request_plan({})
     assert "private" not in str(caught.value)
+
+
+def test_settings_save_and_replace():
+    api.ENV_FILE.write_text("# сохраняем\nOTHER=123\nOPENROUTER_API_KEY=old\n")
+    api.save_key(b'{"key":"sk-or-example-test"}')
+    assert api.api_key() == "sk-or-example-test"
+    assert api.ENV_FILE.stat().st_mode & 0o077 == 0
+    api.save_key(b'{"key":"sk-or-replacement-test"}')
+    assert api.ENV_FILE.read_text() == "# сохраняем\nOTHER=123\nOPENROUTER_API_KEY=sk-or-replacement-test\n"
+    for payload in [b'{}', b'{"key":"bad"}', b'{"key":"sk-or-x\\nOTHER=1"}', b'invalid']:
+        with pytest.raises(ValueError):
+            api.save_key(payload)
+        assert api.api_key() == "sk-or-replacement-test"
+
+
+def test_local_settings_http_no_key_in_response():
+    from types import SimpleNamespace
+    from app import Handler
+
+    host = "127.0.0.1:8510"
+    secret = "sk-or-example-local"
+    payload = json.dumps({"key": secret}).encode()
+
+    def send(method, path, origin):
+        status = []
+        handler = object.__new__(Handler)
+        handler.server = SimpleNamespace(server_port=8510)
+        handler.path = path
+        from email.message import Message as Headers
+        handler.headers = Headers()
+        for k, v in {"Origin": origin, "Host": host, "X-Diploma": "settings",
+                     "Content-Type": "application/json", "Content-Length": str(len(payload))}.items():
+            handler.headers[k] = v
+        handler.rfile = BytesIO(payload)
+        handler.send_error = status.append
+        handler.reply = lambda data, code=200: status.extend([code, data])
+        method(handler)
+        assert secret not in str(status)
+        return status
+
+    assert send(Handler.do_POST, "/settings/key", "https://example.org") == [403]
+    assert not api.ENV_FILE.exists()
+    assert send(Handler.do_POST, "/settings/key", "http://"+host) == [200, {"openrouter": True}]
+    assert send(Handler.do_GET, "/agent/config", "http://"+host) == [200, {"openrouter": True}]
+    assert api.api_key() == secret

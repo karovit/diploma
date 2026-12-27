@@ -16,11 +16,12 @@ from pydantic import ValidationError
 
 from agent.agent import Assistant
 from agent.memory import Memory
-from agent.openrouter import api_key
+from agent.openrouter import api_key, save_key
 from agent.schemas import Message
 from agent.tools import Tools
 from fem.materials import Case, examples
 from fem import studies
+from fem.meshing import MeshSpec
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT/"runs"/"interactive"
@@ -30,17 +31,36 @@ ACTIVE = None
 FILES = {"case.json", "summary.json", "view.json", "checks.csv", "report.png", "fields.npz"}
 
 
+def worker_env():
+    env = dict(os.environ, MPLCONFIGDIR=str(ROOT/".venv"/"mpl-cache"))
+    env.pop("OPENAI_API_KEY", None)
+    env.pop("OPENROUTER_API_KEY", None)
+    return env
+
+
+def mesh_preview(payload):
+    spec = MeshSpec.model_validate_json(payload)
+    if not LOCK.acquire(blocking=False):
+        raise ValueError("Дождитесь завершения текущего расчёта.")
+    try:
+        result = subprocess.run([sys.executable, "-m", "fem.mesh_view"], cwd=ROOT,
+                                input=spec.model_dump_json().encode(), stdout=subprocess.PIPE,
+                                env=worker_env(), timeout=45, check=True)
+        return json.loads(result.stdout)
+    except (subprocess.SubprocessError, json.JSONDecodeError):
+        raise ValueError("Не удалось построить сетку. Проверьте размеры и шаг.") from None
+    finally:
+        LOCK.release()
+
+
 def worker(case):
     key = uuid.uuid4().hex
     out = RUNS/key
     out.mkdir(parents=True)
     (out/"case.json").write_text(case.model_dump_json(indent=2))
-    env = dict(os.environ, MPLCONFIGDIR=str(ROOT/".venv"/"mpl-cache"))
-    env.pop("OPENAI_API_KEY", None)
-    env.pop("OPENROUTER_API_KEY", None)
     try:
         proc = subprocess.run([sys.executable, "-m", "fem.interactive", str(out)],
-                              cwd=ROOT, env=env, timeout=90)
+                              cwd=ROOT, env=worker_env(), timeout=90)
     except subprocess.TimeoutExpired:
         raise ValueError("Превышено 90 секунд. Увеличьте шаг сетки.") from None
     if proc.returncode:
@@ -152,7 +172,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.name == "experiment.json" and path.is_file():
                 return self.reply(experiment(path))
             download = "series.csv"
-        elif route in ("/", "/style.css", "/main.js", "/plot.js", "/studies.js", "/studies.css", "/agent.js", "/agent.css"):
+        elif route in ("/", "/style.css", "/main.js", "/interface.js", "/plot.js", "/studies.js", "/studies.css", "/agent.js", "/agent.css"):
             path = ROOT/"ui"/(route[1:] or "index.html")
         else:
             match = re.fullmatch(r"/run/([a-f0-9]{32})/([a-z.]+)", route)
@@ -175,6 +195,13 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 8192:
                 return self.send_error(413)
             payload = self.rfile.read(length)
+            if self.path == "/settings/key":
+                if not self.headers.get("Origin") or self.headers.get("X-Diploma") != "settings":
+                    return self.send_error(403)
+                save_key(payload)
+                return self.reply({"openrouter": True})
+            if self.path == "/mesh":
+                return self.reply(mesh_preview(payload))
             if self.path == "/agent":
                 msg = Message.model_validate_json(payload)
                 ASSISTANT.start(msg)

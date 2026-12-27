@@ -1,11 +1,6 @@
-#pages{display:flex;align-self:stretch;gap:23px;margin-left:4vw}
-#pages button{color:#ccd8e1;border:solid transparent;border-width:3px 0;font-size:14px}
-#pages button[aria-pressed=true]{color:white;border-bottom-color:#5ce2cf}
 #modes,#archiveTabs{justify-content:flex-start;gap:22px}
 #modes button,#archiveTabs button{padding:9px 0;border-bottom:2px solid transparent;color:var(--muted)}
 #modes button[aria-pressed=true],#archiveTabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:650}
-body[data-page=studies] #form #submit,body[data-page=studies] #toScheme,body[data-page=history] #toForm{display:none}
-body[data-page=studies] #form:after{content:'Здесь задаются базовые параметры модели.';font-size:12px;color:var(--muted);display:block;margin-top:18px;line-height:1.5}
 #plan,#graphPanel{padding:20px}
 #controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px}
 #controls select,#controls input{margin-top:6px}
@@ -38,11 +33,8 @@ body[data-page=studies] #form:after{content:'Здесь задаются баз�
 #archiveList button+button{margin-left:16px}
 #comparison h2{padding:16px}
 #archiveList p,#chart p{padding:15px}
-@media(max-width:1050px){#pages{margin-left:1vw;gap:14px}#controls{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:1050px){#controls{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:800px){
- header{height:auto;padding:10px 14px 0;flex-wrap:wrap;gap:8px}
- #pages{order:5;width:100%;justify-content:space-between;margin:0;max-width:450px}
- #pages button{font-size:13px;padding:7px 0}
  #graphPanel>.row,.actions{flex-wrap:wrap}
  #plan,#graphPanel{padding:13px}
  #baseModel{font-size:12px}

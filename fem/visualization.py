@@ -40,7 +40,7 @@ def setup(ax, s):
     ax.add_collection(LineCollection(s.mesh.p.T[s.mesh.facets.T], colors="#a9c0cd", lw=.25))
     outline(ax, s)
     ax.plot([0, 0], [0, h], color=TEAL, lw=3, zorder=4)
-    if not bending:
+    if not bending and not s.case.clamp_left:
         ax.scatter(0, 0, marker="^", color=TEAL, s=60, zorder=5, clip_on=False)
     if s.case.force_N:
         for y in np.linspace(.08*h, .92*h, 5 if not bending else 3):
@@ -131,7 +131,7 @@ def report(s, path):
         if key == "setup":
             title = "Закрепление и распределённая нагрузка"
             setup(ax, s)
-            note = "Слева заделка   ·   Справа сила вниз" if beam else (
+            note = "Слева заделка   ·   Справа сила вниз" if beam else "Слева заделка   ·   Справа сила вправо" if c.clamp_left else (
                 "Слева uₓ = 0   ·   В нижней левой вершине uᵧ = 0")
             label(left, top-.225, note, color=TEAL, size=10)
         elif key == "displacement":
