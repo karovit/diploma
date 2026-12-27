@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import threading
+from time import monotonic
 import uuid
 import webbrowser
 
@@ -16,7 +17,7 @@ from pydantic import ValidationError
 
 from agent.agent import Assistant
 from agent.memory import Memory
-from agent.openrouter import api_key, save_key
+from agent.connections import public_config, save_profile
 from agent.schemas import Message
 from agent.tools import Tools
 from fem.materials import Case, examples
@@ -35,6 +36,7 @@ def worker_env():
     env = dict(os.environ, MPLCONFIGDIR=str(ROOT/".venv"/"mpl-cache"))
     env.pop("OPENAI_API_KEY", None)
     env.pop("OPENROUTER_API_KEY", None)
+    env.pop("DIPLOMA_CONNECTIONS", None)
     return env
 
 
@@ -53,14 +55,42 @@ def mesh_preview(payload):
         LOCK.release()
 
 
-def worker(case):
+def run_worker(out, event):
+    args = [sys.executable, "-m", "fem.interactive", str(out)]
+    if not event:
+        return subprocess.run(args, cwd=ROOT, env=worker_env(), timeout=90)
+    path = out/"progress.jsonl"
+    sent = 0
+    deadline = monotonic() + 90
+    with subprocess.Popen(args + ["--progress"], cwd=ROOT, env=worker_env()) as proc:
+        try:
+            while True:
+                finished = proc.poll() is not None
+                if path.exists():
+                    lines = path.read_bytes().split(b"\n")[:-1]
+                    for line in lines[sent:]:
+                        event(*json.loads(line))
+                        sent += 1
+                if finished:
+                    return proc
+                if monotonic() >= deadline:
+                    raise subprocess.TimeoutExpired(args, 90)
+                try:
+                    proc.wait(timeout=.07)
+                except subprocess.TimeoutExpired:
+                    pass
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def worker(case, event=None):
     key = uuid.uuid4().hex
     out = RUNS/key
     out.mkdir(parents=True)
     (out/"case.json").write_text(case.model_dump_json(indent=2))
     try:
-        proc = subprocess.run([sys.executable, "-m", "fem.interactive", str(out)],
-                              cwd=ROOT, env=worker_env(), timeout=90)
+        proc = run_worker(out, event)
     except subprocess.TimeoutExpired:
         raise ValueError("Превышено 90 секунд. Увеличьте шаг сетки.") from None
     if proc.returncode:
@@ -79,7 +109,7 @@ def background(folder, state, points):
         LOCK.release()
 
 
-def submit(payload, series):
+def submit(payload, series, event=None):
     global ACTIVE
     request = studies.PLAN.validate_json(payload) if series else Case.model_validate_json(payload)
     if not LOCK.acquire(blocking=False):
@@ -87,7 +117,7 @@ def submit(payload, series):
     started = False
     try:
         if not series:
-            return worker(request)[0]
+            return worker(request, event)[0]
         folder = STUDIES/uuid.uuid4().hex
         state, points = studies.begin(folder, request)
         ACTIVE = folder.name
@@ -160,7 +190,10 @@ class Handler(BaseHTTPRequestHandler):
         if conversation:
             return self.reply(ASSISTANT.snapshot(conversation[1]))
         if route == "/agent/config":
-            return self.reply({"openrouter": bool(api_key())})
+            try:
+                return self.reply(public_config())
+            except ValueError as exc:
+                return self.reply({"error": str(exc)}, 422)
         if route == "/examples":
             return self.reply({k: v.model_dump() for k, v in examples(ROOT/"examples").items()})
         if route == "/history":
@@ -172,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.name == "experiment.json" and path.is_file():
                 return self.reply(experiment(path))
             download = "series.csv"
-        elif route in ("/", "/style.css", "/main.js", "/interface.js", "/plot.js", "/studies.js", "/studies.css", "/agent.js", "/agent.css"):
+        elif route in ("/", "/style.css", "/main.js", "/interface.js", "/plot.js", "/orbit.js", "/studies.js", "/studies.css", "/agent.js", "/agent.css"):
             path = ROOT/"ui"/(route[1:] or "index.html")
         else:
             match = re.fullmatch(r"/run/([a-f0-9]{32})/([a-z.]+)", route)
@@ -198,8 +231,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/settings/key":
                 if not self.headers.get("Origin") or self.headers.get("X-Diploma") != "settings":
                     return self.send_error(403)
-                save_key(payload)
-                return self.reply({"openrouter": True})
+                save_profile(payload)
+                return self.reply(public_config())
             if self.path == "/mesh":
                 return self.reply(mesh_preview(payload))
             if self.path == "/agent":

@@ -14,9 +14,11 @@ from .verification import summarize
 from .visualization import report
 
 
-def calculate(case: Case, out: Path):
+def calculate(case: Case, out: Path, progress=None):
     started = perf_counter()
-    s = solve_case(case)
+    s = solve_case(case, progress)
+    if progress:
+        progress("Формирование отчёта и полей")
     result = summarize(s)
     result["elapsed_s"] = perf_counter() - started
     result["created"] = datetime.now(timezone.utc).isoformat()
@@ -40,7 +42,12 @@ def calculate(case: Case, out: Path):
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
     try:
-        calculate(Case.model_validate_json((directory/"case.json").read_bytes()), directory)
+        def notify(label):
+            with (directory/"progress.jsonl").open("a", encoding="utf-8") as stream:
+                stream.write(json.dumps([label, datetime.now(timezone.utc).isoformat()]) + "\n")
+
+        calculate(Case.model_validate_json((directory/"case.json").read_bytes()), directory,
+                  notify if "--progress" in sys.argv else None)
     except (ArithmeticError, ValueError) as exc:
         (directory/"error.txt").write_text(str(exc))
         sys.exit(1)

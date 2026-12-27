@@ -115,21 +115,21 @@ class Tools:
         before = self.result(previous) if action.compare else None
         if before and before["case"]["name"] != c.name:
             raise Clarify("Сравнение требует предыдущего расчёта той же модели.")
-        event("Параметры проверены. Запускаю МКЭ")
-        key = self.submit(c.model_dump_json().encode(), False)
+        event("Запуск решателя")
+        key = self.submit(c.model_dump_json().encode(), False, event)
         result = self.result(key)
         turn["run"] = key
         state["recent"] = list(dict.fromkeys(k for k in [key, previous] if k))[:2]
-        event(f"Сетка: {result['mesh']['triangles']} элементов. Баланс сил и моментов проверен")
+        event("Сравнение результатов" if before else "Подготовка ответа")
         return describe(c)+"\n"+(compare(before, result) if before else summary_text(result))
 
     def experiment(self, plan, turn, event):
         points = studies.cases(plan)
         count = len(points) if plan.kind == "sweep" else plan.levels
-        event(f"План проверен. До {count} расчётов")
+        event(f"Подготовка серии до {count} расчётов")
         key = self.submit(plan.model_dump_json().encode(), True)
         turn["study"] = key
-        event("Серия запущена")
+        event("Расчёт серии")
         return key
 
 

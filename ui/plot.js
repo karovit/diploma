@@ -1,3 +1,10 @@
+import {Camera,boundary,outline,walls} from './orbit.js'
+const camera=new Camera()
+function transformPath(path,a,b,c,d,e,f){
+  const target=new Path2D()
+  target.addPath(path,new DOMMatrix([a,b,c,d,e,f]))
+  return target
+}
 const canvas=document.querySelector('#plot'), ctx=canvas.getContext('2d')
 const legend=document.querySelector('#legend'), tip=document.querySelector('#tip')
 const palette=['#182187','#1645d8','#087dff','#02b7fc','#00d9d3','#21d790','#84de49','#e0ec30','#ffcf15','#ff7a11','#f1390c','#bd1023']
@@ -9,10 +16,11 @@ const lut=Array.from({length:1024},(_,n)=>{
 export function num(v,d=4){
   return v==null?'—':v.toLocaleString('ru-RU',{maximumSignificantDigits:d})
 }
-let state, zoom=1, pan=[0,0], drag, samples, unit, ratio, origin, scale
+let state, zoom=1, pan=[0,0], drag, samples, unit, ratio
 export function show(options,reset=false){
   state=options
-  if(reset){zoom=1;pan=[0,0]}
+  mode()
+  if(reset){zoom=1;pan=[0,0];camera.reset()}
   draw()
 }
 // Reference geometry shares the viewport transform, never the displacement.
@@ -71,10 +79,10 @@ function marker(x,y,v,high,w,h){
   ctx.shadowBlur=0;ctx.shadowOffsetY=0;ctx.fillStyle=color;ctx.fillText(text,left+10,cy+4)
   ctx.restore()
 }
-function decorations(a,b,c,d){
+function decorations(a,b,c,d,e,f,scale){
   const axis=(dx,dy,text,color)=>'<path d="M35 43l'+dx+' '+dy+'" stroke="'+color+'" stroke-width="2"/><path transform="translate('+(35+dx)+' '+(43+dy)+') rotate('+(Math.atan2(dy,dx)*180/Math.PI)+')" d="M4 0-4-3V3Z" fill="'+color+'"/><text x="'+(35+dx*1.36)+'" y="'+(47+dy*1.36)+'" fill="'+color+'">'+text+'</text>'
-  $('axes').innerHTML='<svg width="94" height="84" text-anchor="middle">'+axis(31*a,31*b,'X','#de4b47')+axis(28*c,28*d,'Y','#169264')+(b?axis(0,23,'Z','#3161c8'):'')+'<circle cx="35" cy="43" r="3" fill="#42516b"/></svg>'
-  const px=scale*Math.hypot(a,b),base=10**Math.floor(Math.log10(110/px))
+  $('axes').innerHTML='<svg width="94" height="84" text-anchor="middle">'+axis(31*a,31*b,'X','#de4b47')+axis(28*c,28*d,'Y','#169264')+(Math.hypot(e,f)>.18?axis(26*e,26*f,'Z','#3161c8'):'')+'<circle cx="35" cy="43" r="3" fill="#42516b"/></svg>'
+  const px=scale,base=10**Math.floor(Math.log10(110/px))
   const mm=base*([5,2,1].find(t=>t*base*px<=110)||1)
   $('ruler').innerHTML='<span>'+num(mm)+' мм</span><b style="width:'+mm*px+'px"></b>'
 }
@@ -84,57 +92,68 @@ function draw(){
   const {input,data,grid,field,mesh,preview,tab,angled,extremes,bar}=state
   const g=input.mesh.geometry,L=g.length_mm,H=g.height_mm
   const w=canvas.clientWidth,h=canvas.clientHeight
-  ratio=Math.min(2,window.devicePixelRatio||1)
+  ratio=drag?1:Math.min(2,window.devicePixelRatio||1)
   canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
   const W=canvas.width,B=canvas.height
   ctx.setTransform(ratio,0,0,ratio,0,0)
   const shape=!preview&&field==='shape'
   const amplitude=shape&&data.summary.max_nodal_displacement_mm ? .06*L : 0
   const amp=amplitude?amplitude/data.summary.max_nodal_displacement_mm:0
-  // Project the 2D plane, keeping the same transform for mesh, contours and probes.
-  const [a,b,c,d]=angled?[.90,-.30,-.435,-.62]:[1,0,0,-1]
   const narrow=innerWidth<=760
   const pad=!preview&&bar&&!narrow ? 55 : 0
-  const availableHeight=narrow?Math.max(50,h-(bar?176:130)):h*.72
-  scale=Math.min((w-2*pad)*(preview ? .76 : .86)/(a*L-c*H),
-    availableHeight/(-b*L-d*H+2*amplitude+(angled?input.thickness_mm*.7:0)))*zoom
-  origin=[w/2+pad*.68+pan[0],h*.51+(narrow&&bar?21:0)+pan[1]]
-  const x=(u,v=H/2)=>origin[0]+((u-L/2)*a+(v-H/2)*c)*scale
-  const y=(v,u=L/2)=>origin[1]+((u-L/2)*b+(v-H/2)*d)*scale
-  decorations(a,b,c,d)
+  const availableHeight=narrow?Math.max(50,h-(bar?176:130)):h*.75
+  const center=[w/2+pad*.4+pan[0],h*.51+(narrow&&bar?21:0)+pan[1]]
+  const view=camera.project(angled,L,H,input.thickness_mm,
+    (w-2*pad)*(preview ? .76 : .84),availableHeight,zoom,center)
+  const {x,y,a,b,c,d,e,f,nz,scale}=view
+  function cap(){
+    const local=referencePath(g,u=>(u-L/2)*scale,v=>(H/2-v)*scale,scale)
+    return transformPath(local,a,b,-c,-d,x(L/2),y(H/2))
+  }
+  decorations(a,b,c,d,e,f,scale)
   tip.hidden=true;samples=null
-  $('fit').title='Вписать модель · '+Math.round(100*zoom)+'%'
+  $('fit').title='Исходный ракурс · '+Math.round(100*zoom)+'%'
   if(preview){
-    const beam=input.name==='beam'
-    const path=referencePath(g,x,y,scale)
-    const grad=ctx.createLinearGradient(0,y(H),0,y(0))
-    grad.addColorStop(0,'#d7e5f4');grad.addColorStop(1,'#abc2dd')
+    const beam=input.name==='beam',data=tab==='grid'?grid:null
+    const geometry=data?{xy:data.xy,edges:boundary(data.tri,data.xy)}:outline(g)
+    const path=cap()
+    const grad=ctx.createLinearGradient(0,0,0,h)
+    grad.addColorStop(0,'#e2edf9');grad.addColorStop(1,'#92afcf')
     ctx.fillStyle=grad;ctx.fill(path,'evenodd');ctx.strokeStyle='#3c6393';ctx.lineWidth=1.4;ctx.stroke(path)
-    if(grid&&tab==='grid'){
-      const xy=grid.xy.map((v,i)=>ratio*(i%2?y(v):x(v)))
-      wire(grid,xy,'#2d5278',.75)
+    if(angled)walls(ctx,view,geometry.xy,geometry.edges)
+    if(data&&Math.abs(nz)>.003){
+      const xy=new Float64Array(data.xy.length)
+      for(let i=0;i<xy.length;i+=2){
+        xy[i]=ratio*x(data.xy[i],data.xy[i+1]);xy[i+1]=ratio*y(data.xy[i+1],data.xy[i])
+      }
+      wire(data,xy,'#2d5278',.75)
     }
     if(tab==='load'||tab==='support'){
       ctx.strokeStyle='#087961';ctx.lineWidth=4
-      ctx.beginPath();ctx.moveTo(x(0),y(0));ctx.lineTo(x(0),y(H));ctx.stroke()
+      ctx.beginPath();ctx.moveTo(x(0,0),y(0,0));ctx.lineTo(x(0,H),y(H,0));ctx.stroke()
       ctx.lineWidth=1.4
-      for(let z=y(H);z<y(0);z+=9){
-        ctx.beginPath();ctx.moveTo(x(0)-2,z);ctx.lineTo(x(0)-11,z+7);ctx.stroke()
+      const count=Math.max(1,Math.ceil(H*scale*Math.hypot(c,d)/9))
+      for(let i=0;i<count;i++){
+        const v=H*i/count
+        ctx.beginPath();ctx.moveTo(x(0,v),y(v,0))
+        ctx.lineTo(x(0,v)-11*a-7*c,y(v,0)-11*b-7*d);ctx.stroke()
       }
-      if(!beam&&!input.clamp_left){ctx.beginPath();ctx.arc(x(0),y(0),5,0,2*Math.PI);ctx.fillStyle='#00796e';ctx.fill()}
+      if(!beam&&!input.clamp_left){ctx.beginPath();ctx.arc(x(0,0),y(0,0),5,0,2*Math.PI);ctx.fillStyle='#00796e';ctx.fill()}
       if(tab==='load'&&input.force_N){
         const n=beam?1:5
         for(let i=0;i<n;i++){
-          ctx.save();ctx.translate(x(L)+5,y(H*(i+.5)/n));if(beam)ctx.rotate(Math.PI/2)
+          const v=H*(i+.5)/n
+          ctx.save();ctx.translate(x(L,v)+5*a,y(v,L)+5*b)
+          ctx.rotate(beam?Math.atan2(-d,-c):Math.atan2(b,a))
           const len=Math.min(41,w*.075)
           ctx.fillStyle='#e45125';ctx.fillRect(0,-1,len-6,2)
           ctx.beginPath();ctx.moveTo(len,0);ctx.lineTo(len-8,5);ctx.lineTo(len-8,-5);ctx.fill();ctx.restore()
         }
         ctx.fillStyle='#b73a12';ctx.font='600 13px sans-serif';ctx.textAlign='right'
-        ctx.fillText(num(input.force_N)+' Н',x(L)+18,y(H)-12)
+        ctx.fillText(num(input.force_N)+' Н',x(L,H)+18,y(H,L)-12)
       }
     }
-    if(tab==='geometry'){
+    if(tab==='geometry'&&!angled){
       ctx.strokeStyle='#516985';ctx.fillStyle='#263e5a';ctx.lineWidth=1;ctx.font='13px sans-serif';ctx.textAlign='center'
       function dimension(len,text){
         ctx.beginPath()
@@ -155,8 +174,10 @@ function draw(){
   const disp=field==='shape'||field==='u'
   const tri=disp?data.fine:data.tri
   const xy=new Float64Array(data.xy.length)
+  const surface=shape?new Float64Array(xy.length):data.xy
   for(let i=0;i<xy.length;i+=2){
     const u=data.xy[i]+amp*data.uv[i],v=data.xy[i+1]+amp*data.uv[i+1]
+    if(shape){surface[i]=u;surface[i+1]=v}
     xy[i]=ratio*x(u,v);xy[i+1]=ratio*y(v,u)
   }
   const values=disp?tri.map(k=>Math.hypot(data.uv[2*k],data.uv[2*k+1])):data.values[field]
@@ -168,7 +189,7 @@ function draw(){
   const image=ctx.createImageData(W,B)
   samples=new Float64Array(W*B).fill(NaN)
   // Discontinuous element-local samples, interpolated in screen space.
-  for(let k=0;k<tri.length;k+=3){
+  for(let k=0;Math.abs(nz)>1e-7&&k<tri.length;k+=3){
     const a=2*tri[k],b=2*tri[k+1],c=2*tri[k+2]
     const x0=xy[a],y0=xy[a+1],x1=xy[b],y1=xy[b+1],x2=xy[c],y2=xy[c+1]
     const left=Math.max(0,Math.floor(Math.min(x0,x1,x2))),right=Math.min(W-1,Math.ceil(Math.max(x0,x1,x2)))
@@ -188,31 +209,10 @@ function draw(){
     }
   }
   ctx.putImageData(image,0,0)
-  if(angled){
-    // Extrude the visible sides for depth only. All colours on the top face are FEM values.
-    const depth=scale*input.thickness_mm*.72
-    const corner=(u,v,dz=0)=>[x(u,v),y(v,u)+dz]
-    const face=(u,v,r,t,color)=>{
-      ctx.beginPath()
-      for(const pt of [corner(u,v),corner(r,t),corner(r,t,depth),corner(u,v,depth)])ctx.lineTo(...pt)
-      ctx.closePath();ctx.fillStyle=color;ctx.fill()
-    }
-    face(0,0,L,0,'#456384')
-    face(L,0,L,H,'#6680a0')
-    if(g.diameter_mm){
-      ctx.save()
-      ctx.translate(...origin);ctx.transform(a,b,c,d,0,0)
-      const radius=scale*g.diameter_mm/2
-      ctx.beginPath();ctx.arc(0,0,radius,0,Math.PI*2);ctx.clip()
-      const det=a*d-b*c
-      ctx.beginPath();ctx.arc(-c*depth/det,a*depth/det,radius,0,Math.PI*2)
-      ctx.rect(-2*radius,-2*radius,4*radius,4*radius)
-      ctx.fillStyle='#183a68';ctx.fill('evenodd');ctx.restore()
-    }
-  }
-  if(mesh)wire(data,xy,'rgba(5,28,70,.48)',.55)
-  if(shape)drawReference(referencePath(g,x,y,scale))
-  if(!flat&&extremes&&(!narrow||h>270)){
+  if(angled)walls(ctx,view,surface,boundary(tri,data.xy))
+  if(mesh&&Math.abs(nz)>.003)wire(data,xy,'rgba(5,28,70,.43)',.55)
+  if(shape)drawReference(cap())
+  if(!flat&&extremes&&Math.abs(nz)>.02&&(!narrow||h>270)){
     for(const value of [lo,hi]){
       const i=2*tri[values.indexOf(value)]
       marker(xy[i]/ratio,xy[i+1]/ratio,value,value===hi,w,h)
@@ -226,28 +226,55 @@ function draw(){
 let frame
 function queue(){cancelAnimationFrame(frame);frame=requestAnimationFrame(draw)}
 function resize(mult,x=0,y=0){
-  const next=Math.max(1,Math.min(12,zoom*mult))
-  pan=next===1?[0,0]:pan.map((p,i)=>p*next/zoom+(i?y:x)*(1-next/zoom))
+  const next=Math.max(.2,Math.min(12,zoom*mult))
+  pan=pan.map((p,i)=>p*next/zoom+(i?y:x)*(1-next/zoom))
   zoom=next;queue()
 }
-document.querySelector('#fit').onclick=()=>resize(0)
-document.querySelector('#plus').onclick=()=>resize(1.5)
-document.querySelector('#minus').onclick=()=>resize(1/1.5)
+function resetView(){
+  camera.reset();zoom=1;pan=[0,0];queue()
+}
+$('fit').onclick=resetView
+$('plus').onclick=()=>resize(1.3)
+$('minus').onclick=()=>resize(1/1.3)
 canvas.onwheel=e=>{
-  e.preventDefault();resize(e.deltaY>0?1/1.15:1.15,e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2)
+  e.preventDefault()
+  resize(Math.exp(-Math.max(-100,Math.min(100,e.deltaY))*.004),e.offsetX-canvas.clientWidth/2,e.offsetY-canvas.clientHeight/2)
 }
-$('pan').onclick=()=>{
-  const on=$('pan').getAttribute('aria-pressed')!=='true'
-  $('pan').setAttribute('aria-pressed',on)
-  canvas.style.cursor=on?'grab':'crosshair'
+let panning=false
+function mode(){
+  $('pan').setAttribute('aria-pressed',panning)
+  $('orbit').setAttribute('aria-pressed',!panning&&state.angled)
+  canvas.style.cursor=drag?'grabbing':panning||state.angled?'grab':'crosshair'
+  $('gestureHint').textContent=panning?'Сдвиг модели':state.angled?'Вращайте мышью · Shift для сдвига':'Вид сверху · Перетащите для вращения'
 }
+$('pan').onclick=()=>{panning=!panning;mode()}
+$('orbit').addEventListener('click',()=>{panning=false;mode()})
+canvas.oncontextmenu=e=>e.preventDefault()
+canvas.ondblclick=resetView
 canvas.onpointerdown=e=>{
-  canvas.setPointerCapture(e.pointerId);drag=[e.clientX-pan[0],e.clientY-pan[1]]
+  if(drag)return
+  canvas.setPointerCapture(e.pointerId)
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,move:panning||e.shiftKey||e.button!==0}
+  tip.hidden=true;mode()
 }
-canvas.onlostpointercapture=()=>drag=null
+canvas.onlostpointercapture=e=>{if(drag?.id===e.pointerId){drag=null;mode();queue()}}
 canvas.onpointerleave=()=>tip.hidden=true
 canvas.onpointermove=e=>{
-  if(drag&&(zoom>1||$('pan').getAttribute('aria-pressed')==='true')){pan=[e.clientX-drag[0],e.clientY-drag[1]];queue();return}
+  if(drag){
+    if(drag.id!==e.pointerId)return
+    const dx=e.clientX-drag.x,dy=e.clientY-drag.y
+    if(!dx&&!dy)return
+    if(drag.move){pan[0]+=dx;pan[1]+=dy}
+    else{
+      if(!state.angled){
+        camera.front()
+        $('orbit').click()
+      }
+      camera.turn(dx,dy,e.altKey)
+    }
+    drag.x=e.clientX;drag.y=e.clientY
+    queue();return
+  }
   const v=samples?.[Math.floor(e.offsetY*ratio)*canvas.width+Math.floor(e.offsetX*ratio)]
   tip.hidden=!Number.isFinite(v)
   if(!tip.hidden){

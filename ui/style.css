@@ -1,4 +1,4 @@
-:root{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:#202c3c;background:#f4f6fa;--ink:#1b2638;--muted:#627184;--line:#dce1e9;--accent:#235fab;--orange:#ffad35;--tree:284px;--top:56px;--ribbon:60px;--foot:30px;--chat:360px}
+:root{font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:#202c3c;background:#f4f6fa;--ink:#1b2638;--muted:#627184;--line:#dce1e9;--accent:#235fab;--orange:#ffad35;--tree:284px;--top:56px;--ribbon:60px;--foot:30px;--chat:clamp(365px,28vw,420px)}
 *{box-sizing:border-box}
 body,h1,h2,p{margin:0}
 [hidden]{display:none!important}
@@ -154,9 +154,9 @@ dialog h2{font-size:19px}
 .end{justify-content:flex-end;margin-top:22px}
 #assistant{top:var(--top);width:min(100%,var(--chat));z-index:12}
 #assistant button{display:inline-flex}
-#transcript article button{display:flex}
+
 #assistant .chatHead h2{font-size:16px}
-#assistant .chatHead .row+.row{margin-top:7px}
+
 body.wide #single{position:fixed;inset:0;z-index:15}
 body.wide #metrics{display:none}
 @media(min-width:1101px){
@@ -251,3 +251,7 @@ body.wide #metrics{display:none}
 }
 #savedMessage{position:fixed;z-index:16;background:#1c3541;color:white;font-size:13px;border-radius:8px;top:68px;right:25px;padding:12px 19px;box-shadow:0 5px 16px #16274220}
 body:not([data-page=model]) #error{display:none}
+#gestureHint{position:absolute;bottom:21px;left:50%;transform:translateX(-50%);color:#65778e;font:12px system-ui,sans-serif;white-space:nowrap;pointer-events:none}
+#axes svg{overflow:visible}
+@media(max-width:760px),(max-height:610px){#gestureHint{display:none}}
+@media(max-width:380px){#viewTools button{width:26px}#viewTools .stack{padding:1px}}

@@ -8,6 +8,12 @@ from .provider import configured_planner
 from .schemas import Experiment
 from .tools import study_text
 
+TASKS = {"get_history": "Чтение истории", "get_result": "Чтение результата",
+         "get_current_model": "Чтение параметров", "compare_results": "Сравнение двух решений",
+         "preview_case": "Подготовка геометрии", "help": "Подготовка справки",
+         "run_sweep": "Проверка диапазона", "check_convergence": "Проверка плана сгущения",
+         "solve_case": "Проверка расчётной модели"}
+
 
 def explain(error):
     if isinstance(error, ValidationError):
@@ -47,7 +53,9 @@ class Assistant:
             if state["turns"] and state["turns"][-1]["status"] == "working":
                 state["turns"][-1].update(status="error", answer="Запуск прерван при перезапуске сервера.")
             state["turns"].append(dict(id=msg.request, text=msg.text, status="working",
-                                       provider=msg.provider, created=now(), events=[], answer=""))
+                                       provider=msg.provider, created=now(), events=[], answer="",
+                                       steps=[dict(label="Запрос к модели" if msg.provider == "api"
+                                                   else "Разбор команды", started=now())]))
             self.memory.save(state)
             self.pending.add(key)
             Thread(target=self.process, args=(msg, state), daemon=True).start()
@@ -55,19 +63,23 @@ class Assistant:
     def process(self, msg, state):
         turn = state["turns"][-1]
 
-        def event(text):
+        def event(text, timestamp=None):
+            timestamp = timestamp or now()
+            turn["steps"][-1]["ended"] = timestamp
+            turn["steps"].append(dict(label=text, started=timestamp))
             turn["events"].append(text)
             self.memory.save(state)
 
         try:
             previous = state.get("parameter") if state.get("context") == msg.case.model_dump() else None
-            planner = self.provider(msg.provider)
+            planner = self.provider(msg.provider, msg.profile)
             try:
                 action = planner.plan(msg.text, msg.case, previous)
             finally:
-                if msg.provider == "openrouter":
+                if msg.provider == "api":
                     turn.update(planner.metadata)
             turn.update(tool=action.tool, action=action.model_dump())
+            event(TASKS[action.tool])
             if isinstance(action, Experiment):
                 key = self.tools.experiment(action.plan, turn, event)
                 while True:
@@ -79,6 +91,8 @@ class Assistant:
                     if item["status"] != "running":
                         break
                     sleep(.35)
+                if item["status"] in ("stable", "done", "limit"):
+                    event("Обработка результатов серии")
                 turn["answer"] = study_text(item)
                 turn["study_status"] = item["status"]
                 if action.tool == "run_sweep":
@@ -88,13 +102,15 @@ class Assistant:
                 turn["answer"] = ("Новая модель по учебному шаблону.\n" if action.template else "")+answer
                 if action.tool in ("preview_case", "solve_case"):
                     state.update(parameter=action.parameter or previous, context=action.case.model_dump())
-            turn["status"] = "done"
+            turn["status"] = {"failed": "error", "interrupted": "error", "cancelled": "cancelled",
+                              "partial": "partial"}.get(turn.get("study_status"), "done")
         except ValueError as exc:
             turn.update(status="error", answer=explain(exc))
         except Exception:
             turn.update(status="error", answer="Операция прервана. Проверьте историю и журнал сервера.")
             raise
         finally:
+            turn["steps"][-1]["ended"] = now()
             with self.guard:
                 self.pending.discard(msg.conversation)
                 self.memory.save(state)

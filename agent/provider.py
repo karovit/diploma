@@ -174,12 +174,12 @@ class LocalPlanner:
                       template=template, compare=compare)
 
 
-def configured_planner(provider=None) -> Planner:
+def configured_planner(provider=None, profile=None) -> Planner:
     if provider is None:
         provider = os.getenv("KONTUR_PROVIDER", "local")
-    if provider == "openrouter":
-        from .openrouter import OpenRouterPlanner
-        return OpenRouterPlanner()
+    if provider == "api":
+        from .remote import RemotePlanner
+        return RemotePlanner(profile)
     if provider != "local":
-        raise Clarify("Выберите локальные команды или OpenRouter.")
+        raise Clarify("Выберите локальные команды или LLM через API.")
     return LocalPlanner()

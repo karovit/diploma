@@ -44,7 +44,7 @@ function load(c){
     '<option value="fixed">Жёсткая заделка</option></select></label><p class="hint" id="supportNote"></p></fieldset>'
   $('support').value=beam||c.clamp_left?'fixed':'slide'
   $('generate').onclick=buildGrid
-  tab='geometry'
+  tab='geometry';angled=false
   grid=null
   edit()
 }
@@ -140,8 +140,8 @@ function render(reset=false){
   $('submit').disabled=!!busy||!!invalid||$('form').inert
   $('submit').querySelector('span').textContent=busy||'Рассчитать'
   $('generate').disabled=!!busy||!!invalid
-  $('projection').disabled=!result||$('field').value==='shape'
-  $('projection').setAttribute('aria-pressed',!$('projection').disabled&&angled)
+  $('projection').disabled=verify
+  $('projection').setAttribute('aria-pressed',angled)
   $('timing').textContent=m?num(m.nodes,8)+' узлов   ·   '+num(m.triangles,8)+' эл.'+(s?'   ·   '+num(s.dof,8)+' DOF   ·   '+num(s.elapsed_s,3)+' с':''):''
   $('note').textContent=fixed?'Пики напряжений у заделки зависят от сетки':'Плоское напряжённое состояние'
   $('title').textContent=result?$('field').selectedOptions[0].textContent:steps[tab][0]
@@ -168,7 +168,7 @@ function render(reset=false){
   if(!verify&&!invalid)show({input,data:active,grid,field:$('field').value,mesh:$('mesh').checked,
     preview:!result,tab,angled:angled&&!$('projection').disabled,extremes:$('extremes').checked,bar:!$('legend').hidden},reset)
 }
-let angled=true
+let angled=false
 async function fetchJson(url,options){
   const res=await fetch(url,options)
   if(!res.headers.get('Content-Type')?.includes('application/json'))throw Error('Сервер недоступен. Перезапустите приложение.')
@@ -196,6 +196,7 @@ async function buildGrid(){
 function step(k){
   if(busy||!k)return
   if($('single').hidden)studies.route('model')
+  if(tab!==k)angled=k==='view'
   tab=k;render(true)
   if(innerWidth<=760){
     if(k==='checks')document.body.classList.remove('drawer')
@@ -210,7 +211,7 @@ async function solve(saved){
                      body:JSON.stringify(current())})).id
     const data=await fetchJson('/run/'+id+'/view.json')
     if(saved)load(data.summary.case)
-    active=data;run=id;tab='view'
+    active=data;run=id;tab='view';angled=true
     grid={key:JSON.stringify(current().mesh),xy:data.xy,tri:data.tri,metrics:data.summary.mesh}
     sessionStorage.setItem('latest',id)
     if(innerWidth<=760)document.body.classList.remove('drawer')
@@ -229,11 +230,12 @@ $('treeBtn').onclick=()=>document.body.classList.toggle(innerWidth<=760?'drawer'
 $('wide').onclick=()=>document.body.classList.toggle('wide')
 document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classList.remove('drawer','wide')})
 $('projection').onclick=()=>{angled=!angled;render(true)}
+$('orbit').onclick=()=>{angled=true;render()}
 $('model').onchange=e=>{if($('single').hidden)studies.route('model');load(defaults[e.target.value])}
 $('inputs').oninput=edit
 $('reset').onclick=()=>{studies.route('model');load(defaults[name]);if(innerWidth<=760)document.body.classList.add('drawer')}
 $('form').onsubmit=e=>{e.preventDefault();if(!$('single').hidden&&!$('form').inert)solve()}
-$('resultProps').onchange=()=>render(true)
+$('resultProps').onchange=()=>render()
 document.addEventListener('click',e=>{if(!e.target.closest('summary'))$('export').open=false})
 new MutationObserver(()=>{
   for(const id of ['model','reset'])$(id).disabled=!!busy||$('form').inert

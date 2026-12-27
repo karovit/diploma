@@ -29,15 +29,23 @@ def resultant(xy, loads):
     return np.array([fx.sum(), fy.sum(), x @ fy - y @ fx])
 
 
-def solve_case(case: Case) -> Solution:
+def solve_case(case: Case, progress=None) -> Solution:
+    if progress:
+        progress("Построение сетки")
     mesh = generate_mesh(case.mesh)
     if 2 * (mesh.nvertices + mesh.nfacets) > 250_000:
         raise ValueError("Увеличьте шаг сетки. Лимит демонстрационного расчёта 250 000 DOF")
+    if progress:
+        progress(f"Сборка системы · {mesh.nelements} эл.")
     basis = Basis(mesh, ElementVector(ElementTriP2()))
     stiffness = case.thickness_mm * asm(linear_elasticity(*case.material.lame), basis)
     fixed, weights = boundary_conditions(case, basis)
     load = case.force_N * weights
+    if progress:
+        progress("Решение системы МКЭ")
     u = solve(*condense(stiffness, load, D=fixed))
+    if progress:
+        progress("Проверка равновесия")
     residual = stiffness @ u - load
     reaction = np.zeros_like(load)
     reaction[fixed] = residual[fixed]

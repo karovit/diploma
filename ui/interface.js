@@ -5,7 +5,10 @@ const paths={
   flask:'M9 3h6M10 3v6L4 19q-1 2 2 2h12q3 0 2-2L14 9V3M7 14h10',
   clock:'M3 11a9 9 0 1 1 1.4 6M3 5v6h6M12 7v5l3 2',
   gear:'M10 2h4l.8 2.6 2 .9 2.5-1.1 2.3 3.5-1.9 2.1v4l1.9 2.1-2.3 3.5-2.5-1.1-2 .9L14 22h-4l-.8-2.6-2-.9-2.5 1.1-2.3-3.5L4.3 14v-4L2.4 7.9l2.3-3.5 2.5 1.1 2-.9ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0',
-  spark:'M10 4Q11 12 19 13 11 14 10 22 9 14 1 13 9 12 10 4ZM19 1v6m-3-3h6m-2 13v4m-2-2h4',
+  spark:'M10 3C11.3 10 12 11 19 12.5 12 14 11.5 15 10 22 8.5 15 8 14 1 12.5 8 11 8.7 10 10 3ZM19 2v6m-3-3h6',
+  up:'M12 20V4m-7 7 7-7 7 7',compose:'M13 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-6M10 11l8-8a2.15 2.15 0 0 1 3 3l-8 8-4 1z',
+  terminal:'M4 7l5 5-5 5m8 0h8',stop:'M6 6h12v12H6z',corner:'M5 19 19 5M6 5h13v13',
+  orbit:'M2 11c0-6 20-6 20 0s-20 6-20 0ZM12 2c6 0 6 20 0 20S6 2 12 2Z',
   close:'M6 6l12 12M6 18 18 6', key:'M15 13a6 6 0 1 0-4-4l-8 8v4h4v-3h3v-3l2-2ZM17 7h.1',
   down:'M6 9l6 6 6-6',right:'M9 6l6 6-6 6',reset:'M3 10a9 9 0 1 1 1.3 7M3 4v6h6',
   download:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',play:'M6 4v16l14-8z',
@@ -32,19 +35,45 @@ document.querySelectorAll('[data-icon]').forEach(i=>i.outerHTML=icon(i.dataset.i
 export function settings(fetchJson){
   const dialog=$('settings'),key=$('keyValue'),status=$('keyInfo')
   let timer
+  let config
+  const choice=$('connection'),details=$('connectionDetails')
+  function fill(){
+    const profile=config.profiles.find(p=>p.id===choice.value)
+    $('profileName').value=profile?.name||''
+    $('baseUrl').value=profile?.url||''
+    $('modelId').value=profile?.model||''
+    key.value=''
+    key.placeholder=profile?.configured?'****************':'Вставьте API-ключ'
+    status.textContent=profile?.configured?'Ключ задан. Для замены вставьте новый.':''
+    details.open=!profile||!profile.configured
+    $('saveKey').disabled=false
+  }
+  choice.onchange=fill
+  key.oninput=()=>{if(key.value)details.open=true}
+  $('baseUrl').oninvalid=()=>{details.open=true}
+  $('addConnection').onclick=()=>{
+    if(!choice.querySelector('option[value=""]'))choice.add(new Option('Новое подключение',''))
+    choice.value='';fill();$('profileName').focus()
+  }
+  $('baseUrl').oninput=()=>{
+    key.value=''
+    key.placeholder='Вставьте API-ключ'
+    status.textContent='При смене адреса введите ключ заново.'
+  }
   async function open(){
     $('savedMessage').hidden=true
     key.value=''
-    key.placeholder='Вставьте API-ключ'
     status.textContent=''
+    $('saveKey').disabled=true
+    $('addConnection').disabled=true
     dialog.showModal()
-    key.focus()
     try{
-      const config=await fetchJson('/agent/config')
-      if(config.openrouter){
-        key.placeholder='****************'
-        status.textContent='Ключ уже задан. Вставьте новый, чтобы заменить его.'
-      }
+      config=await fetchJson('/agent/config')
+      choice.replaceChildren(...config.profiles.map(p=>new Option(p.name,p.id)))
+      choice.value=$('chatProfile').value||config.active
+      fill()
+      $('addConnection').disabled=false
+      key.focus()
     }catch(e){status.textContent=e.message}
   }
   $('settingsBtn').onclick=open
@@ -55,13 +84,14 @@ export function settings(fetchJson){
     $('saveKey').disabled=true
     try{
       await fetchJson('/settings/key',{method:'POST',headers:{'Content-Type':'application/json','X-Diploma':'settings'},
-        body:JSON.stringify({key:key.value.trim()})})
+        body:JSON.stringify({id:choice.value,name:$('profileName').value,url:$('baseUrl').value,
+          model:$('modelId').value,key:key.value.trim()})})
       dialog.close()
       $('savedMessage').hidden=false
       clearTimeout(timer)
       timer=setTimeout(()=>$('savedMessage').hidden=true,2500)
       document.dispatchEvent(new Event('keySaved'))
-    }catch(e){status.textContent=e.message}
+    }catch(e){details.open=true;status.textContent=e.message}
     finally{$('saveKey').disabled=false}
   }
 }

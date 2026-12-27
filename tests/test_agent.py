@@ -64,9 +64,9 @@ def test_chat_persistence_and_deduplication(tmp_path, monkeypatch):
     folder = tmp_path/"chat"
     seen = []
 
-    def submit(payload, series):
+    def submit(payload, series, event):
         assert not series
-        key = app.submit(payload, series)
+        key = app.submit(payload, series, event)
         seen.append(key)
         return key
 
@@ -91,6 +91,9 @@ def test_chat_persistence_and_deduplication(tmp_path, monkeypatch):
     assert not seen
     first = send(3, "Рассчитай", case)
     assert first["run"] == seen[0]
+    assert all(step["started"] <= step["ended"] for step in first["steps"])
+    assert "Построение сетки" in [step["label"] for step in first["steps"]]
+    assert "Проверка равновесия" in [step["label"] for step in first["steps"]]
     assert "52,778" in first["answer"]
     second = send(4, "Удвой толщину и сравни", case, first["run"])
     assert "-50 %" in second["answer"]

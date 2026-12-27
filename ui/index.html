@@ -24,14 +24,23 @@
 <dialog id="settings" aria-labelledby="settingsTitle">
   <form id="keyForm" autocomplete="off">
     <div class="row"><h2 id="settingsTitle">Настройки</h2><button type="button" id="closeSettings" aria-label="Закрыть настройки" class="iconBtn"><i data-icon="close"></i></button></div>
-    <label for="keyValue">API-ключ OpenRouter</label>
-    <div class="keyBox"><i data-icon="key"></i><input id="keyValue" type="password" placeholder="Вставьте API-ключ" required maxlength="510" spellcheck="false" autocomplete="new-password"></div>
+    <label for="connection">Подключение</label>
+    <div class="row profileLine"><select id="connection"></select><button class="secondary" type="button" id="addConnection"><i data-icon="plus"></i>Добавить</button></div>
+    <details id="connectionDetails">
+      <summary><i data-icon="down"></i>Адрес и модель</summary>
+      <label>Название<input id="profileName" maxlength="42" placeholder="Моя модель"></label>
+      <label>Базовый адрес API<input id="baseUrl" type="url" placeholder="https://api.example.com/v1" spellcheck="false"></label>
+      <label>Идентификатор модели<input id="modelId" maxlength="160" placeholder="model-id" spellcheck="false"></label>
+      <p class="hint">Формат Chat Completions с вызовом функций. Используйте доверенный адрес.</p>
+    </details>
+    <label for="keyValue">API-ключ</label>
+    <div class="keyBox"><i data-icon="key"></i><input id="keyValue" type="password" placeholder="Вставьте API-ключ" maxlength="1024" spellcheck="false" autocomplete="new-password"></div>
     <p id="keyInfo" role="status"></p>
     <p class="hint">Хранится на этом Mac в файле .env без шифрования. Сохранённое значение скрыто.</p>
     <div class="row end"><button type="button" id="cancelSettings" class="secondary">Отмена</button><button class="primary" id="saveKey">Сохранить</button></div>
   </form>
 </dialog>
-<div id="savedMessage" role="status" hidden>API-ключ сохранён</div>
+<div id="savedMessage" role="status" hidden>Настройки сохранены</div>
 <div id="ribbon">
   <button class="iconBtn" id="treeBtn" aria-label="Дерево проекта" title="Дерево проекта"><i data-icon="panel"></i></button>
   <div class="modelPick"><i data-icon="part"></i>
@@ -82,14 +91,15 @@
           <button id="fit" aria-label="Вписать модель" title="Вписать модель"><i data-icon="fit"></i></button>
           <button id="plus" aria-label="Приблизить" title="Приблизить"><i data-icon="plus"></i></button>
           <button id="minus" aria-label="Отдалить" title="Отдалить"><i data-icon="minus"></i></button>
+          <button id="orbit" aria-label="Вращение" title="Вращение мышью · Alt для поворота в плоскости" aria-pressed="true"><i data-icon="orbit"></i></button>
           <button id="pan" aria-label="Перемещение" title="Перемещение" aria-pressed="false"><i data-icon="hand"></i></button>
         </div>
         <div class="stack">
-          <button id="projection" aria-label="Объёмный вид" title="Объёмный вид / вид сверху" aria-pressed="true"><i data-icon="cube"></i></button>
+          <button id="projection" aria-label="Объёмный вид" title="3D / вид сверху" aria-pressed="true"><i data-icon="cube"></i></button>
           <button id="wide" aria-label="Развернуть рабочую область" title="Развернуть рабочую область"><i data-icon="expand"></i></button>
         </div>
       </div>
-      <div id="axes"></div><div id="ruler"></div>
+      <div id="axes"></div><div id="gestureHint">Вращайте мышью · Shift для сдвига</div><div id="ruler"></div>
       <div id="tip" hidden></div>
       <div id="pending" hidden role="status"></div>
     </div>
@@ -136,27 +146,32 @@
 </section>
 <section id="assistant" aria-label="Помощник расчётов" hidden>
   <div class="chatHead">
-    <div class="row"><h2>Помощник расчётов</h2>
-      <button aria-label="Закрыть чат" id="closeChat">×</button>
+    <div class="row">
+      <h2><span class="agentMark"><i data-icon="spark"></i></span>ИИ-агент</h2>
+      <button class="iconBtn" title="Новый чат" aria-label="Новый чат" id="newChat"><i data-icon="compose"></i></button>
+      <button class="iconBtn" title="Закрыть чат" aria-label="Закрыть чат" id="closeChat"><i data-icon="close"></i></button>
     </div>
-    <div class="row"><select id="provider" aria-label="Режим агента">
-      <option value="local">Локальные команды</option>
-      <option value="openrouter">LLM через API</option>
-    </select><button class="text" id="newChat">Новый чат</button></div>
-    <div id="cloudNote" class="chatNote" hidden>
-      Текст запроса и параметры формы получит бесплатная модель через OpenRouter. Расчёт останется на Mac.
-      <div class="row"><span id="keyStatus" role="status"></span><button class="text" id="recheck">Настройки</button></div>
-    </div>
-    <div id="context"></div>
+    <div class="contextLine"><i data-icon="cube"></i><span id="context"></span></div>
+    <div id="tokenMeter" role="status" hidden></div>
   </div>
   <div id="transcript" aria-live="polite" role="log"></div>
   <div id="composer">
     <div id="quick"></div>
     <form id="chatForm">
-      <textarea id="prompt" rows="2" maxlength="600" placeholder="Например, удвой толщину" aria-label="Команда агенту" required></textarea>
-      <button id="send" aria-label="Отправить команду" title="Отправить команду">↑</button>
+      <textarea id="prompt" rows="2" maxlength="600" placeholder="Опишите задачу…" aria-label="Команда агенту" required></textarea>
+      <div class="composeBar">
+        <button type="button" class="iconBtn" id="commands" title="Примеры команд" aria-label="Примеры команд"><i data-icon="terminal"></i></button>
+        <select id="provider" aria-label="Режим агента">
+          <option value="local">Локальные команды</option>
+          <option value="api">LLM через API</option>
+        </select>
+        <button id="send" aria-label="Отправить команду" title="Отправить команду"><i data-icon="up"></i></button>
+      </div>
     </form>
-    <div class="row chatNote"><span>Enter — отправить</span><button class="text" id="commands">Все команды</button></div>
+    <div id="cloudNote" hidden>
+      <div class="row"><select id="chatProfile" aria-label="Подключение API"></select><button id="recheck" title="Настройки API" aria-label="Настройки API" class="iconBtn"><i data-icon="props"></i></button></div>
+      <span id="keyStatus" role="status"></span>
+    </div>
     <div id="chatError" role="alert" hidden></div>
   </div>
 </section>

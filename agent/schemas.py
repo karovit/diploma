@@ -14,7 +14,8 @@ class Message(Input):
     text: str = Field(min_length=1, max_length=600)
     case: Case
     run: Id | None = None
-    provider: Literal["local", "openrouter"] = "local"
+    provider: Literal["local", "api"] = "local"
+    profile: Id | Literal["default"] | None = None
 
     @field_validator("text")
     @classmethod

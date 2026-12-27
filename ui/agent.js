@@ -1,10 +1,11 @@
+import {icon} from './interface.js'
 import {num} from './plot.js'
 
 const $=id=>document.getElementById(id)
 const uuid=()=>crypto.randomUUID().replaceAll('-','')
 const names={beam:'Балка',plate:'Пластина',plate_hole:'Пластина с отверстием'}
-const cloudWelcome='Опишите задачу своими словами. Для первой проверки попросите показать параметры. Сверьте выбранную модель и размеры перед расчётом.'
-const welcome='Работаю локально по шаблонам команд. Беру параметры из формы. При смене модели использую учебный пример.\n\nВыберите пример, отредактируйте и отправьте его.'
+const cloudWelcome='Опишите задачу своими словами или выберите пример. Параметры возьму из открытой модели.'
+const welcome='Выберите пример или введите команду для текущей модели. Локальный режим работает по шаблонам.'
 function element(type,text,css=''){
   const el=document.createElement(type)
   el.textContent=text
@@ -22,12 +23,22 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   let id=localStorage.getItem('kontur-chat')||uuid(),timer,working=false,lastPaint=''
   const provider=$('provider')
   let turnsShown=[]
-  const cloud=()=>provider.value==='openrouter'
+  const cloud=()=>provider.value==='api'
+  const profile=$('chatProfile')
+  let profiles=[]
+  function keyHint(){
+    const item=profiles.find(p=>p.id===profile.value)
+    $('keyStatus').textContent=item?.configured?'Текст и параметры формы будут отправлены в выбранный API.':'Укажите ключ в настройках.'
+  }
+  profile.onchange=keyHint
   async function checkKey(){
     $('keyStatus').textContent='Проверяю настройки…'
     try{
       const config=await fetchJson('/agent/config')
-      $('keyStatus').textContent=config.openrouter?'Ключ найден · openrouter/free':'Добавьте ключ в настройках'
+      profiles=config.profiles
+      profile.replaceChildren(...profiles.map(p=>new Option(p.name,p.id)))
+      profile.value=config.active
+      keyHint()
     }catch(e){$('keyStatus').textContent=e.message}
   }
   provider.onchange=()=>{
@@ -46,7 +57,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   }
   function lock(enabled){
     working=enabled
-    provider.disabled=enabled
+    provider.disabled=profile.disabled=enabled
     $('send').disabled=enabled
     $('newChat').disabled=enabled
     $('commands').disabled=enabled
@@ -78,45 +89,124 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     }
     if(manual&&window.innerWidth<=1100)toggle(false)
   }
+  const expanded=new Map()
+  const elapsed=ms=>ms<1?'<1 мс':ms<1000?Math.round(ms)+' мс':num(ms/1000,3)+' с'
+  function timeline(t){
+    const running=t.status==='working',ok=t.status==='done'
+    const steps=t.steps||t.events.map(label=>({label}))
+    if(!steps.length)return
+    const block=element('details','','timeline '+(running?'running':ok?'success':'stopped'))
+    block.open=expanded.get(t.id)??true
+    const summary=element('summary','')
+    summary.innerHTML=icon(running?'clock':ok?'check':'stop')
+    const title=running?'Выполняется':ok?'Выполнено':t.status==='cancelled'?'Остановлено':t.status==='partial'?'Частично':'Ошибка'
+    summary.append(element('b',title))
+    const end=steps.at(-1).ended
+    if(end)summary.append(element('span',elapsed(Date.parse(end)-Date.parse(t.created))))
+    else if(running){
+      const time=element('span','')
+      time.dataset.since=t.created;summary.append(time)
+    }
+    summary.insertAdjacentHTML('beforeend',icon('down'))
+    summary.onclick=()=>expanded.set(t.id,!block.open)
+    const list=element('ol','')
+    steps.forEach((step,i)=>{
+      const last=i===steps.length-1
+      const row=element('li','',last&&!ok?running?'current':'failed':'complete')
+      const dot=element('span','','dot')
+      dot.innerHTML=last&&!ok?running?'':icon('close'):icon('check')
+      row.append(dot,element('span',step.label))
+      if(step.ended)row.append(element('small',elapsed(Date.parse(step.ended)-Date.parse(step.started))))
+      list.append(row)
+    })
+    block.append(summary,list)
+    if(t.total){
+      const progress=element('progress','')
+      progress.max=t.total;progress.value=t.progress||0
+      block.append(element('div','Точек выполнено · '+(t.progress||0)+' из '+t.total,'pointCount'),progress)
+    }
+    return block
+  }
+  function tick(){
+    for(const clock of log.querySelectorAll('[data-since]'))clock.textContent=elapsed(Math.max(0,Date.now()-Date.parse(clock.dataset.since)))
+  }
+  const remote=t=>t.provider&&t.provider!=='local'
+  const count=n=>n.toLocaleString('ru-RU')
+  const pending=t=>t.status==='working'&&t.steps?.length===1&&t.tokens==null
+  function tokenMeter(turns){
+    const meter=$('tokenMeter'),calls=turns.filter(remote)
+    meter.hidden=!calls.length&&!cloud()
+    const last=calls.at(-1)
+    const sum=calls.reduce((total,t)=>total+(t.tokens??0),0)
+    const incomplete=calls.some(t=>t.tokens==null&&!pending(t))
+    const current=!last?'—':pending(last)?'ожидание…':last.tokens==null?'нет данных':count(last.tokens)
+    const total=incomplete?(sum?'≥ '+count(sum):'нет данных'):count(sum)
+    meter.replaceChildren(element('b','Токены'),element('span','За запрос · '+current),element('span','За чат · '+total))
+    meter.title='Расход по данным API для текущего диалога. Включает инструкции и описание функций.'
+  }
+  function tokenLine(t){
+    const parts=[]
+    if(t.input_tokens!=null)parts.push('Вход '+count(t.input_tokens))
+    if(t.output_tokens!=null)parts.push('Выход '+count(t.output_tokens))
+    if(t.tokens!=null)parts.push('Всего '+count(t.tokens))
+    return element('div',parts.length?'Токены · '+parts.join(' · '):pending(t)?'Ожидаю расход токенов от API…':'API не сообщил расход токенов','tokenLine')
+  }
   function paint(turns){
     turnsShown=turns
     const key=provider.value+JSON.stringify(turns.at(-1))
-    if(lastPaint===key)return
+    if(lastPaint===key){tick();return}
     lastPaint=key
-    const atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-45
+    const atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-64
+    const original=log.scrollTop
+    tokenMeter(turns)
     log.replaceChildren()
     if(!turns.length){
-      const intro=element('article',cloud()?cloudWelcome:welcome)
-      for(const cmd of ['Рассчитай балку 500×25×5 мм сила 10 Н','Удвой толщину и сравни','Сила от 2 до 8 кН с шагом 2 кН']){
-        intro.append(button(cmd,()=>suggest(cmd)))
+      const intro=element('div','','intro')
+      intro.innerHTML='<span class="agentMark">'+icon('spark')+'</span><h3>Что рассчитаем?</h3>'
+      intro.append(element('p',cloud()?cloudWelcome:welcome))
+      for(const [symbol,label,cmd] of [['cube','Рассчитать балку','Рассчитай балку 500×25×5 мм сила 10 Н'],
+        ['material','Сравнить толщины','Удвой толщину и сравни'],['chart','Исследовать нагрузку','Сила от 2 до 8 кН с шагом 2 кН']]){
+        const b=button(label,()=>suggest(cmd))
+        b.insertAdjacentHTML('afterbegin',icon(symbol))
+        b.insertAdjacentHTML('beforeend',icon('corner'))
+        intro.append(b)
       }
       log.append(intro)
     }
-    for(const t of turns){
+    for(const [i,t] of turns.entries()){
       log.append(element('article',t.text,'userMsg'))
-      if(t.provider==='openrouter'){
-        const label=['OpenRouter', t.model, t.tokens? t.tokens+' токенов':''].filter(Boolean).join(' · ')
-        log.append(element('div',label,'providerInfo'))
-      }
-      if(t.events.length)log.append(element('div',t.events.map(e=>'✓ '+e).join('\n'),'steps'))
+      const reply=element('article','','agentReply')
+      const header=element('div','','replyHead')
+      header.innerHTML=icon('spark')+'<b>Агент</b>'
+      header.append(element('span',remote(t)?'API':'Локально'))
+      reply.append(header)
+      if(i!==turns.length-1&&!expanded.has(t.id))expanded.set(t.id,false)
+      const track=timeline(t)
+      if(track)reply.append(track)
+      log.append(reply)
       if(t.status==='working'){
-        log.append(element('div',t.study?'Выполнено '+(t.progress??0)+' из '+(t.total??'…'):
-          t.events.length?'Расчёт выполняется…':t.provider==='openrouter'?'Жду ответ OpenRouter…':'Проверяю запрос…','steps pendingStep'))
-        if(t.study)log.append(button('Остановить после точки',async e=>{
-          e.target.disabled=true
+        if(remote(t))reply.append(tokenLine(t))
+        if(t.study)reply.append(button('Остановить после точки',async e=>{
+          e.currentTarget.disabled=true
           try{await post('/study/'+t.study+'/stop',{})}catch(ex){error(ex.message)}
         }))
         continue
       }
-      const a=element('article',t.answer,t.status==='error'?'warning':'')
-      const link=(label,target)=>a.append(button(label,()=>display(target,true).catch(ex=>error(ex.message))))
+      const answer=t.provider==='openrouter'?t.answer.replace(/openrouter/gi,'API'):t.answer
+      reply.append(element('div',answer,t.status==='error'?'warning':'answer'))
+      if(remote(t))reply.append(tokenLine(t))
+      const link=(label,target)=>{
+        const b=button(label,()=>display(target,true).catch(ex=>error(ex.message)))
+        b.insertAdjacentHTML('beforeend',icon('arrow'))
+        reply.append(b)
+      }
       if(t.run)link('Открыть расчёт',t)
       if(t.study)link('Открыть эксперимент',t)
       if(t.preview)link('Показать схему',t)
       for(const item of t.links||[])link(item.title,{run:item.id})
-      log.append(a)
     }
-    if(atBottom||working)log.scrollTop=log.scrollHeight
+    tick()
+    log.scrollTop=atBottom?log.scrollHeight:original
   }
   async function refresh(request){
     clearTimeout(timer)
@@ -127,10 +217,10 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
       paint(snapshot.turns)
       if(last?.status==='working'){
         lock(true)
-        timer=setTimeout(()=>refresh(request||last.id),400)
+        timer=setTimeout(()=>refresh(request||last.id),220)
         return
       }
-      if(last?.id===request&&last&&last.status==='done'&&(last.run||last.preview||last.study)){
+      if(last?.id===request&&last&&['done','partial','cancelled'].includes(last.status)&&(last.run||last.preview||last.study)){
         await display(last,false)
       }
       lock(false)
@@ -141,17 +231,21 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     if(busy()||studies.running()){error('Дождитесь завершения текущего расчёта.');return}
     const c=current(),issue=validate(c)
     if(issue){error(issue);return}
+    if(cloud()&&!profiles.find(p=>p.id===profile.value)?.configured){error('Настройте подключение API.');return}
     const request=uuid()
     lock(true);error()
     try{
-      await post('/agent',{conversation:id,request,text,case:c,run:run(),provider:provider.value})
+      await post('/agent',{conversation:id,request,text,case:c,run:run(),provider:provider.value,profile:cloud()?profile.value:null})
       prompt.value=''
       log.scrollTop=log.scrollHeight
       await refresh(request)
     }catch(e){lock(false);error(e.message)}
   }
-  $('quick').append(button('Параметры',()=>suggest('Покажи параметры')),
-    button('Расчёт',()=>suggest('Рассчитай')),button('Сходимость',()=>suggest('Проверь сходимость 2%')))
+  for(const [image,label,cmd] of [['props','Данные','Покажи параметры'],['play','Расчёт','Рассчитай'],['chart','Сходимость','Проверь сходимость 2%']]){
+    const b=button(label,()=>suggest(cmd))
+    b.insertAdjacentHTML('afterbegin',icon(image))
+    $('quick').append(b)
+  }
   $('agentBtn').disabled=false
   $('agentBtn').onclick=()=>toggle(panel.hidden)
   $('closeChat').onclick=()=>toggle(false)
