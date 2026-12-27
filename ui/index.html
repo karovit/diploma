@@ -100,7 +100,14 @@
     <div class="row"><h2>Помощник расчётов</h2>
       <button aria-label="Закрыть чат" id="closeChat">×</button>
     </div>
-    <div class="row"><span id="localMode">Тестовый режим · без LLM</span><button class="text" id="newChat">Новый чат</button></div>
+    <div class="row"><select id="provider" aria-label="Режим агента">
+      <option value="local">Локальные команды</option>
+      <option value="openrouter">OpenRouter · бесплатно</option>
+    </select><button class="text" id="newChat">Новый чат</button></div>
+    <div id="cloudNote" class="chatNote" hidden>
+      Текст запроса и параметры формы получит бесплатная модель через OpenRouter. Расчёт останется на Mac.
+      <div class="row"><span id="keyStatus" role="status"></span><button class="text" id="recheck">Обновить</button></div>
+    </div>
     <div id="context"></div>
   </div>
   <div id="transcript" aria-live="polite" role="log"></div>

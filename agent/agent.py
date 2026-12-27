@@ -47,7 +47,7 @@ class Assistant:
             if state["turns"] and state["turns"][-1]["status"] == "working":
                 state["turns"][-1].update(status="error", answer="Запуск прерван при перезапуске сервера.")
             state["turns"].append(dict(id=msg.request, text=msg.text, status="working",
-                                       created=now(), events=[], answer=""))
+                                       provider=msg.provider, created=now(), events=[], answer=""))
             self.memory.save(state)
             self.pending.add(key)
             Thread(target=self.process, args=(msg, state), daemon=True).start()
@@ -61,7 +61,12 @@ class Assistant:
 
         try:
             previous = state.get("parameter") if state.get("context") == msg.case.model_dump() else None
-            action = self.provider().plan(msg.text, msg.case, previous)
+            planner = self.provider(msg.provider)
+            try:
+                action = planner.plan(msg.text, msg.case, previous)
+            finally:
+                if msg.provider == "openrouter":
+                    turn.update(planner.metadata)
             turn.update(tool=action.tool, action=action.model_dump())
             if isinstance(action, Experiment):
                 key = self.tools.experiment(action.plan, turn, event)

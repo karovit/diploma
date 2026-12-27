@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from agent.agent import Assistant
 from agent.memory import Memory
+from agent.openrouter import api_key
 from agent.schemas import Message
 from agent.tools import Tools
 from fem.materials import Case, examples
@@ -36,6 +37,7 @@ def worker(case):
     (out/"case.json").write_text(case.model_dump_json(indent=2))
     env = dict(os.environ, MPLCONFIGDIR=str(ROOT/".venv"/"mpl-cache"))
     env.pop("OPENAI_API_KEY", None)
+    env.pop("OPENROUTER_API_KEY", None)
     try:
         proc = subprocess.run([sys.executable, "-m", "fem.interactive", str(out)],
                               cwd=ROOT, env=env, timeout=90)
@@ -137,6 +139,8 @@ class Handler(BaseHTTPRequestHandler):
         conversation = re.fullmatch(r"/agent/([0-9a-f]{32})", route)
         if conversation:
             return self.reply(ASSISTANT.snapshot(conversation[1]))
+        if route == "/agent/config":
+            return self.reply({"openrouter": bool(api_key())})
         if route == "/examples":
             return self.reply({k: v.model_dump() for k, v in examples(ROOT/"examples").items()})
         if route == "/history":

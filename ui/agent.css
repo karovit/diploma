@@ -3,9 +3,11 @@
 #assistant{position:fixed;inset:62px 0 0 auto;z-index:10;width:356px;background:white;border-left:1px solid var(--line);display:grid;grid-template-rows:auto minmax(0,1fr) auto;box-shadow:-5px 4px 25px #1225380a}
 .chatHead{padding:14px 18px;border-bottom:1px solid var(--line)}
 #closeChat{width:30px;height:32px;font-size:25px;color:var(--muted)}
-#localMode{font-weight:550;background:#edf4fb;color:#335875;font-size:12px;border-radius:5px;padding:5px 8px}
+#provider{width:auto;max-width:70%;height:32px;font-weight:550;background:#edf4fb;color:#335875;font-size:12px;border-radius:5px;padding:5px 8px}
 #context,.chatNote{font-size:12px;color:var(--muted);line-height:1.4}
 #context{margin-top:10px}
+#cloudNote .row{margin-top:5px;color:var(--accent)}
+#transcript .providerInfo{font-size:11px;text-align:right;overflow-wrap:anywhere;color:var(--muted);margin-top:-7px}
 #transcript{padding:18px 15px;overflow:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;background:#f8fafc}
 #transcript article{overflow-wrap:anywhere;border-radius:12px;line-height:1.5;padding:11px 13px;font-size:14px;background:white;border:1px solid var(--line);white-space:pre-wrap;align-self:flex-start;max-width:97%}
 #transcript .userMsg{align-self:flex-end;background:#e0f3ef;border-color:#dbeee9}

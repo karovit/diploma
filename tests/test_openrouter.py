@@ -1,0 +1,126 @@
+"""Provider contract tests. No live account, network or API quota required."""
+from io import BytesIO
+import json
+from time import monotonic, sleep
+from urllib.error import HTTPError
+
+import pytest
+from pydantic import ValidationError
+
+from agent import openrouter as api
+from agent.agent import Assistant
+from agent.memory import Memory
+from agent.provider import configured_planner
+from agent.schemas import Clarify, Message
+from agent.tools import Tools
+from fem.materials import examples
+from fem.studies import cases
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch, tmp_path):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(api, "ENV_FILE", tmp_path/".env")
+    monkeypatch.setattr(api, "build_opener", lambda *args: pytest.fail("Unexpected HTTP request"))
+
+
+def response(tool, **args):
+    call = {"type": "function", "function": {"name": tool, "arguments": json.dumps(args)}}
+    return {"model": "test/model:free", "usage": {"total_tokens": 124},
+            "choices": [{"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}
+
+
+def test_local_by_default_and_config_reload(monkeypatch):
+    case = examples()["beam"]
+    msg = Message(request="1"*32, conversation="2"*32, text="Покажи параметры", case=case)
+    assert configured_planner(msg.provider).plan(msg.text, case).tool == "get_current_model"
+    with pytest.raises(Clarify, match="OPENROUTER_API_KEY"):
+        api.OpenRouterPlanner().plan(msg.text, case)
+    api.ENV_FILE.write_text("# test\nOPENROUTER_API_KEY='sk-or-test-local'\n")
+    assert api.api_key() == "sk-or-test-local"
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-env")
+    assert api.api_key() == "sk-or-test-env"
+    with pytest.raises(ValidationError):
+        Message.model_validate(msg.model_dump() | {"provider": "paid"})
+    with pytest.raises(ValidationError):
+        Message.model_validate(msg.model_dump() | {"text": "OPENROUTER_API_KEY=private"})
+
+
+def test_openrouter_chat(tmp_path, monkeypatch):
+    secret = "sk-or-fake-test"
+    monkeypatch.setenv("OPENROUTER_API_KEY", secret)
+    sent = []
+
+    class Fake:
+        def open(self, req, timeout):
+            sent.append(req)
+            assert req.full_url == "https://openrouter.ai/api/v1/chat/completions"
+            assert req.get_header("Authorization") == "Bearer "+secret
+            assert 0 < timeout <= 60
+            data = json.loads(req.data)
+            assert data["model"] == "openrouter/free" and "models" not in data
+            assert secret not in req.data.decode()
+            assert set(json.loads(data["messages"][-1]["content"])) == {"text", "case", "previous"}
+            assert {t["function"]["name"] for t in data["tools"]} == set(api.FUNCTIONS)
+            return BytesIO(json.dumps(response("preview_case", model="beam", force_N=15)).encode())
+
+    monkeypatch.setattr(api, "build_opener", lambda *args: Fake())
+    service = Assistant(Memory(tmp_path), Tools(tmp_path, None, None, None))
+    msg = Message(request="1"*32, conversation="2"*32, case=examples()["plate"],
+                  provider="openrouter", text="Хочу увидеть схему балки с силой 15 Н")
+    service.start(msg)
+    service.start(msg)
+    deadline = monotonic()+5
+    while monotonic() < deadline:
+        snapshot = service.snapshot(msg.conversation)
+        turn = snapshot["turns"][-1]
+        if turn["status"] != "working":
+            break
+        sleep(.01)
+    assert turn["status"] == "done"
+    assert turn["preview"] == examples()["beam"].model_dump() | {"force_N": 15}
+    assert turn["model"] == "test/model:free" and turn["tokens"] == 124
+    assert secret not in json.dumps(snapshot)
+    assert len(sent) == 1
+
+
+def test_actions():
+    case = examples()["plate_hole"]
+    solve = api.decode(response("solve_case", thickness_mm=6, compare=True), case)
+    assert solve.compare and solve.case == case.model_copy(update={"thickness_mm": 6})
+    assert solve.parameter == "thickness_mm"
+    plan = api.decode(response("run_sweep", parameter="diameter_mm", start=20, stop=60, step=10), case)
+    assert len(cases(plan.plan)) == 5
+    refine = api.decode(response("check_convergence", tolerance=1.5), case)
+    assert refine.plan.tolerance == 1.5 and refine.plan.levels == 5
+
+
+@pytest.mark.parametrize("data", [
+    {}, {"choices": [{"message": {"content": "Расчёт выполнен"}}]},
+    response("run_python"), response("get_result", path="file"),
+    response("solve_case", thickness_mm=True), response("solve_case", diameter_mm=500),
+    response("preview_case", mesh={}), response("check_convergence", levels=8),
+    response("clarify", reason="units"),
+    {"choices": [{"message": {"tool_calls": [{}, {}]}}]},
+])
+def test_reject_invalid(data):
+    with pytest.raises(ValueError):
+        api.decode(data, examples()["plate_hole"])
+
+
+@pytest.mark.parametrize("err, match", [
+    (401, "ключ"), (429, "лимит"), (503, "503"), (None, "соединения"),
+])
+def test_failure_sanitized(monkeypatch, err, match):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-fake-test")
+
+    class Fake:
+        def open(self, req, timeout):
+            if err:
+                raise HTTPError(req.full_url, err, "private data", {}, None)
+            raise TimeoutError("private data")
+
+    monkeypatch.setattr(api, "build_opener", lambda *args: Fake())
+    with pytest.raises(Clarify, match=match) as caught:
+        api.request_plan({})
+    assert "private" not in str(caught.value)

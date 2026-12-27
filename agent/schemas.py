@@ -14,11 +14,12 @@ class Message(Input):
     text: str = Field(min_length=1, max_length=600)
     case: Case
     run: Id | None = None
+    provider: Literal["local", "openrouter"] = "local"
 
     @field_validator("text")
     @classmethod
     def check_text(cls, value):
-        if "sk-" in value or "OPENAI_API_KEY" in value:
+        if "sk-" in value.lower() or "API_KEY" in value.upper():
             raise ValueError("Не вставляйте ключи API в чат. Сообщение не сохранено.")
         return value
 

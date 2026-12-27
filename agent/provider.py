@@ -174,7 +174,12 @@ class LocalPlanner:
                       template=template, compare=compare)
 
 
-def configured_planner() -> Planner:
-    if os.getenv("KONTUR_PROVIDER", "local") != "local":
-        raise Clarify("В версии 0.6 доступен только локальный режим команд. Укажите KONTUR_PROVIDER=local.")
+def configured_planner(provider=None) -> Planner:
+    if provider is None:
+        provider = os.getenv("KONTUR_PROVIDER", "local")
+    if provider == "openrouter":
+        from .openrouter import OpenRouterPlanner
+        return OpenRouterPlanner()
+    if provider != "local":
+        raise Clarify("Выберите локальные команды или OpenRouter.")
     return LocalPlanner()

@@ -3,6 +3,7 @@ import {num} from './plot.js'
 const $=id=>document.getElementById(id)
 const uuid=()=>crypto.randomUUID().replaceAll('-','')
 const names={beam:'Балка',plate:'Пластина',plate_hole:'Пластина с отверстием'}
+const cloudWelcome='Опишите задачу своими словами. Для первой проверки попросите показать параметры. Сверьте выбранную модель и размеры перед расчётом.'
 const welcome='Работаю локально по шаблонам команд. Беру параметры из формы. При смене модели использую учебный пример.\n\nВыберите пример, отредактируйте и отправьте его.'
 function element(type,text,css=''){
   const el=document.createElement(type)
@@ -19,6 +20,23 @@ function button(text,click){
 export function setupAssistant({current,validate,fetchJson,load,solve,studies,run,busy}){
   const panel=$('assistant'), log=$('transcript'), prompt=$('prompt')
   let id=localStorage.getItem('kontur-chat')||uuid(),timer,working=false,lastPaint=''
+  const provider=$('provider')
+  let turnsShown=[]
+  const cloud=()=>provider.value==='openrouter'
+  async function checkKey(){
+    $('keyStatus').textContent='Проверяю файл .env…'
+    try{
+      const config=await fetchJson('/agent/config')
+      $('keyStatus').textContent=config.openrouter?'Ключ найден · openrouter/free':'Добавьте OPENROUTER_API_KEY в .env'
+    }catch(e){$('keyStatus').textContent=e.message}
+  }
+  provider.onchange=()=>{
+    error()
+    $('cloudNote').hidden=!cloud()
+    if(cloud())checkKey()
+    paint(turnsShown)
+  }
+  $('recheck').onclick=checkKey
   const storage=()=>localStorage.setItem('kontur-chat',id)
   const post=(url,body)=>fetchJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   function error(msg=''){
@@ -27,6 +45,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   }
   function lock(enabled){
     working=enabled
+    provider.disabled=enabled
     $('send').disabled=enabled
     $('newChat').disabled=enabled
     $('commands').disabled=enabled
@@ -59,13 +78,14 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     if(manual&&window.innerWidth<=1100)toggle(false)
   }
   function paint(turns){
-    const key=JSON.stringify(turns.at(-1))
+    turnsShown=turns
+    const key=provider.value+JSON.stringify(turns.at(-1))
     if(lastPaint===key)return
     lastPaint=key
     const atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-45
     log.replaceChildren()
     if(!turns.length){
-      const intro=element('article',welcome)
+      const intro=element('article',cloud()?cloudWelcome:welcome)
       for(const cmd of ['Рассчитай балку 500×25×5 мм сила 10 Н','Удвой толщину и сравни','Сила от 2 до 8 кН с шагом 2 кН']){
         intro.append(button(cmd,()=>suggest(cmd)))
       }
@@ -73,10 +93,14 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     }
     for(const t of turns){
       log.append(element('article',t.text,'userMsg'))
+      if(t.provider==='openrouter'){
+        const label=['OpenRouter', t.model, t.tokens? t.tokens+' токенов':''].filter(Boolean).join(' · ')
+        log.append(element('div',label,'providerInfo'))
+      }
       if(t.events.length)log.append(element('div',t.events.map(e=>'✓ '+e).join('\n'),'steps'))
       if(t.status==='working'){
         log.append(element('div',t.study?'Выполнено '+(t.progress??0)+' из '+(t.total??'…'):
-          t.events.length?'Расчёт выполняется…':'Проверяю запрос…','steps pendingStep'))
+          t.events.length?'Расчёт выполняется…':t.provider==='openrouter'?'Жду ответ OpenRouter…':'Проверяю запрос…','steps pendingStep'))
         if(t.study)log.append(button('Остановить после точки',async e=>{
           e.target.disabled=true
           try{await post('/study/'+t.study+'/stop',{})}catch(ex){error(ex.message)}
@@ -119,7 +143,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     const request=uuid()
     lock(true);error()
     try{
-      await post('/agent',{conversation:id,request,text,case:c,run:run()})
+      await post('/agent',{conversation:id,request,text,case:c,run:run(),provider:provider.value})
       prompt.value=''
       log.scrollTop=log.scrollHeight
       await refresh(request)
