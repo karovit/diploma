@@ -2,6 +2,14 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Диплом · Открыть интерфейс",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/bin/python",
+      "args": ["app.py", "--open"],
+      "problemMatcher": [],
+      "presentation": {"reveal": "always", "panel": "dedicated"}
+    },
+    {
       "label": "Диплом · Рассчитать три модели",
       "type": "process",
       "command": "${workspaceFolder}/.venv/bin/python",

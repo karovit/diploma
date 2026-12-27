@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Контур · Линейная статика</title>
+<link rel="stylesheet" href="/style.css"><script type="module" src="/main.js"></script>
+</head>
+<body>
+<header>
+  <svg width="34" height="34" viewBox="0 0 36 36" fill="none" stroke="#5ce2cf" stroke-width="1.7" aria-hidden="true"><path d="M18 2 33 11v15L18 34 3 26V11ZM3 11l15 23 15-23H3l15-9v16l15 8M3 26l15-8"/></svg>
+  <strong>Контур</strong><span class="slash">/</span> Линейная статика
+  <button id="toForm">Параметры ↓</button><span class="local">МКЭ &nbsp; · &nbsp; 2D</span>
+</header>
+<main>
+<aside>
+  <form id="form">
+  <div class="row"><h2>Параметры</h2><button type="button" class="text" id="reset">Сбросить</button></div>
+  <label>Расчётная модель<select id="model">
+    <option value="plate_hole">Пластина с отверстием</option>
+    <option value="plate">Сплошная пластина</option>
+    <option value="beam">Консольная балка</option>
+  </select></label>
+  <div id="inputs"></div>
+  <button type="button" id="toScheme">↑ Посмотреть схему</button>
+  <div id="error" role="alert" hidden></div>
+  <button class="primary" id="submit"><svg width="14" height="14" viewBox="0 0 16 16"><path fill="currentColor" d="M3 1v14l12-7z"/></svg><span>Рассчитать</span></button>
+  </form>
+</aside>
+<section class="workspace">
+<div class="row head"><h1 id="title">Пластина с отверстием</h1><span id="status" role="status">Загрузка…</span></div>
+<div class="row tabs">
+ <div id="tabs"><button data-tab="view">Поля</button><button data-tab="geometry">Схема</button><button data-tab="checks">Проверка</button></div>
+ <details id="export"><summary>↓ &nbsp;Экспорт</summary><div id="downloads"></div></details>
+</div>
+<div class="panel">
+ <div id="viewer">
+ <div class="tools row">
+   <select id="field" aria-label="Отображаемая величина">
+   <option value="sigma_xx">Напряжение σₓₓ</option><option value="sigma_yy">Напряжение σᵧᵧ</option>
+   <option value="tau_xy">Касательное τₓᵧ</option><option value="mises">По Мизесу</option>
+   <option value="u">Перемещение |u|</option><option value="shape">Деформированная форма</option>
+   </select>
+   <b id="scheme">Схема нагружения</b>
+   <label class="checkbox"><input type="checkbox" id="mesh">Сетка</label>
+   <div class="zoom"><button id="minus" aria-label="Отдалить">−</button><button id="fit" title="Вписать модель">100%</button><button id="plus" aria-label="Приблизить">+</button></div>
+ </div>
+ <div id="stage"><canvas id="plot" aria-label="Интерактивная модель"></canvas><div id="tip" hidden></div>
+ <div id="axes"><svg width="41" height="41" viewBox="0 0 41 41"><path d="M7 5v28h25m-4-4 4 4-4 4M3 9l4-4 4 4" fill="none" stroke="#48647a"/><text x="13" y="11">y</text><text x="34" y="35">x</text></svg></div></div>
+ <div id="legend"></div>
+ </div>
+ <div id="verification" hidden></div>
+</div>
+<div id="metrics"></div>
+<div class="row foot"><span id="note"></span><span id="timing"></span></div>
+</section>
+</main>
+</body></html>
