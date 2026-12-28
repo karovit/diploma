@@ -59,6 +59,15 @@ def test_offline_only(monkeypatch):
         configured_planner()
 
 
+class OfflineFixture:
+    """Deterministic stand-in for the planner. Never use a real profile in unit tests."""
+    def __init__(self, provider, profile):
+        self.metadata = {}
+
+    def plan(self, text, case, previous, **kwargs):
+        return LocalPlanner().plan(text, case, previous)
+
+
 def test_chat_persistence_and_deduplication(tmp_path, monkeypatch):
     monkeypatch.setattr(app, "RUNS", tmp_path)
     folder = tmp_path/"chat"
@@ -71,7 +80,7 @@ def test_chat_persistence_and_deduplication(tmp_path, monkeypatch):
         return key
 
     tools = Tools(tmp_path, submit, None, None)
-    assistant = Assistant(Memory(folder), tools)
+    assistant = Assistant(Memory(folder), tools, OfflineFixture)
     chat = "b"*32
     def send(n, text, case, run=None):
         msg = Message(request=f"{n:032x}", conversation=chat, text=text, case=case, run=run)
@@ -113,7 +122,7 @@ def test_convergence_and_limits(tmp_path):
         return {"status":"stable","total":5, "plan":{"kind":"refine"}, "rows":[
             {"run":"1","end":.5,"pole":None,"change":.1} for _ in range(3)]}
 
-    service = Assistant(Memory(tmp_path), Tools(tmp_path, submit, study, None))
+    service = Assistant(Memory(tmp_path), Tools(tmp_path, submit, study, None), OfflineFixture)
     msg = Message(request="1"*32, conversation="2"*32, text="Проверь сходимость",
                   case=examples()["beam"])
     service.start(msg)

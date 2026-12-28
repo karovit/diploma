@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Callable
 
 from fem import studies
+from .context import grid_metrics, result_data
 from .schemas import Clarify
 
 NAMES = {"cad": "Деталь STEP", "plate": "Сплошная пластина", "beam": "Консольная балка",
@@ -18,6 +19,8 @@ HELP = """Команды для открытой модели
 • Сила от 1 до 5 кН с шагом 1 кН
 • Проверь сходимость 2%
 • Построй качественную сетку
+• Оцени текущую сетку
+• Верни первую сетку
 • Покажи результат
 • Покажи историю
 • Сравни последние два расчёта
@@ -49,6 +52,8 @@ def summary_text(s):
     end = {"beam": "Прогиб торца", "cad": "Перемещение по силе"}.get(s["case"]["name"], "Удлинение")
     text = (f"{end} {fmt(s['mean_end_along_force_mm'])} мм. "
             f"Пик по Мизесу {fmt(s['max_vertex_mises_MPa'])} МПа.")
+    if "min_vertex_mises_MPa" in s:
+        text += f" Минимум по Мизесу в вершинах элементов {fmt(s['min_vertex_mises_MPa'])} МПа."
     if "hole" in s:
         m = s["hole"]
         text += (f"\nСреднее σₓₓ в полюсах {fmt(m['pole_mean_MPa'])} МПа. "
@@ -98,7 +103,26 @@ class Tools:
         if tool == "help":
             return HELP
         if tool == "get_current_model":
+            geometry = turn.get("geometry")
+            if geometry:
+                return (describe(c)+f"\nКромок {geometry['edge_count']}, отверстий {geometry['holes']}. "
+                        f"Площадь грани {fmt(geometry['area_mm2'])} мм².")
             return describe(c)
+        if tool in ("inspect_mesh", "restore_mesh"):
+            source = state["meshes"][action.version-1]["source"] if action.version else request.grid
+            if not action.version and request.run and result_data(self.runs, request.run, c):
+                source = "run:"+request.run
+            m = grid_metrics(self.runs, source, c)
+            if not m:
+                raise Clarify("Сетка ещё не построена. Для создания напишите «Построй сетку».")
+            if action.version:
+                turn.update(grid=source, preview=c.model_dump())
+            title = f"Восстановлена сетка №{action.version}" if action.version else "Текущая сетка"
+            return (f"{title} · {m['triangles']} элементов. Шаг {fmt(c.mesh.bulk_mm)} мм. "
+                    f"Минимум Q {fmt(m['min_quality'])}, среднее {fmt(m['mean_quality'])}. "
+                    f"Углы от {fmt(m['min_angle'])}° до {fmt(m['max_angle'])}°. "
+                    f"Отношение сторон до {fmt(m['max_ratio'])}. Вне порогов {m['failed']}. "
+                    "Сходимость напряжений по этим метрикам определить нельзя.")
         if tool == "build_quality_mesh":
             event("Построение и улучшение треугольников")
             key, m = self.grid(c.mesh)
@@ -119,9 +143,9 @@ class Tools:
                               r["id"][:6]+" · "+fmt(r["mises"])+" МПа"} for r in runs]
             return "Недавние расчёты. Указан пик по Мизесу." if runs else "Расчётов пока нет."
         if tool == "get_result":
-            result = self.result(request.run)
-            if result["case"] != request.case.model_dump():
-                raise Clarify("Модель изменилась. Запустите расчёт для текущих параметров.")
+            result = result_data(self.runs, request.run, request.case)
+            if not result:
+                raise Clarify("Нет актуального результата. Запустите расчёт для текущих параметров.")
             turn["run"] = request.run
             return summary_text(result)
         if tool == "compare_results":

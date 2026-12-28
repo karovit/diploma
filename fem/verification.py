@@ -23,6 +23,7 @@ def summarize(s):
                   dof=s.displacement.size, mean_end_along_force_mm=s.mean_end_mm,
                   max_nodal_displacement_mm=float(np.linalg.norm(s.displacement, axis=0).max()),
                   max_vertex_mises_MPa=float(s.fields["mises"].max()),
+                  min_vertex_mises_MPa=float(s.fields["mises"].min()),
                   reaction=dict(Fx_N=float(rx), Fy_N=float(ry), M_origin_Nmm=float(moment)),
                   imbalance=s.balance)
     if case.edges or (case.name == "plate" and case.clamp_left):

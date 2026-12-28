@@ -6,11 +6,14 @@ from typing import Protocol
 from fem.materials import Case, examples
 from fem.meshing import quality_spec
 from fem.studies import Refinement, Sweep
-from .schemas import Action, Clarify, Experiment
+from .schemas import Action, Clarify, Experiment, Reply
 
 
 class Planner(Protocol):
-    def plan(self, text: str, case: Case, parameter: str | None) -> Action | Experiment: ...
+    metadata: dict
+
+    def plan(self, text: str, case: Case, parameter: str | None, *,
+             history=(), project=None) -> Action | Experiment | Reply: ...
 
 
 NUMBER = r"-?\d+(?:\.\d+)?"
@@ -193,10 +196,8 @@ class LocalPlanner:
 
 def configured_planner(provider=None, profile=None) -> Planner:
     if provider is None:
-        provider = os.getenv("KONTUR_PROVIDER", "local")
+        provider = os.getenv("KONTUR_PROVIDER", "api")
     if provider == "api":
         from .remote import RemotePlanner
         return RemotePlanner(profile)
-    if provider != "local":
-        raise Clarify("Выберите локальные команды или LLM через API.")
-    return LocalPlanner()
+    raise Clarify("Чат работает только через API.")

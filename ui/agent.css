@@ -65,13 +65,18 @@
 #prompt{display:block;width:100%;font:inherit;font-size:14px;line-height:1.55;min-height:50px;max-height:125px;border:0;resize:none;padding:0 3px;outline:none;color:inherit}
 #prompt::placeholder{color:#778496}
 .composeBar{display:flex;gap:5px;align-items:center;margin-top:7px}
-#provider,#chatProfile{width:auto;max-width:80%;font:inherit;font-weight:500;font-size:12px;border:none;border-radius:6px;background:#f2f5f9;height:29px;padding:0 5px;color:#45556e}
+#chatList,#chatProfile{width:auto;max-width:80%;font:inherit;font-weight:500;font-size:12px;border:none;border-radius:6px;background:#f2f5f9;height:29px;padding:0 5px;color:#45556e}
 #send{margin-left:auto;border-radius:10px;width:33px;height:33px;background:#1a293f;color:white}
 #send:not(:disabled):hover{background:#30507c}
 #send .ico{width:19px;height:19px;stroke-width:2.2}
 #cloudNote,#chatError{margin-top:9px;font-size:12px}
 #cloudNote{color:var(--muted);font-size:11px}
-#chatProfile{font-size:12px;max-width:85%;flex:1}
+#chatProfile{flex:1;min-width:0}
+#chatList{margin-top:9px;width:100%;max-width:100%;text-overflow:ellipsis}
+#context{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#resumeProject{max-width:100%;overflow-wrap:anywhere}
+#dropZone #resumeProject{font-size:13px;color:#25569b}
+#resumeProject[hidden]{display:none}
 #keyStatus{display:block;margin:3px 3px 0}
 #settings{max-height:90dvh;overflow:auto}
 .profileLine{margin-top:7px}

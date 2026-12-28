@@ -79,7 +79,7 @@ function load(c){
   $('autoGrid').onclick=()=>buildGrid(true)
   $('paintQuality').oninput=e=>{e.stopPropagation();render()}
   tab='geometry';angled=false
-  grid=null
+  if(grid?.key!==JSON.stringify(current().mesh))grid=null
   for(const id of ['length_mm','height_mm','bulk_mm','hole_mm'])if($(id))compactValue($(id),values[id])
   edit()
 }
@@ -162,8 +162,13 @@ function render(reset=false){
     $('chooseFile').disabled=!!busy
     return
   }
-  assistant?.context()
   const input=current(),invalid=validate(input),s=active?.summary, m=grid?.metrics
+  assistant?.context()
+  if(asset&&!invalid&&!busy){
+    const draft={...workspace(),case:input,filename:cad?.filename}
+    localStorage.setItem('diploma-work-'+asset,JSON.stringify(draft))
+    localStorage.setItem('diploma-last',asset)
+  }
   const result=tab==='view', verify=tab==='checks', fixed=asset||$('support').value==='fixed'
   $('supportNote').textContent=asset?'Зелёная кромка закреплена по X и Y. Проверьте выбор перед расчётом.':fixed?'На всём левом торце uₓ = uᵧ = 0.':'Слева uₓ = 0. В нижней левой точке также uᵧ = 0.'
   const needsLoad=asset&&!input.force_N&&!s
@@ -250,8 +255,25 @@ function useGrid(data){
   render()
   $('qualityReport').scrollIntoView({block:'nearest'})
 }
+function workspace(){
+  const page=document.body.dataset.page
+  return {run:run||null,grid:grid?.id||null,stage:page==='model'?tab:page,
+    field:tab==='view'?$('field').value:null}
+}
+async function savedGrid(c,id){
+  if(!/^(import|(run:)?[a-f0-9]{32})$/.test(id))throw Error('Неверный номер сетки.')
+  let data
+  if(id==='import')data=await fetchJson('/cad/'+c.mesh.geometry.asset)
+  else if(id.startsWith('run:')){
+    const r=await fetchJson('/run/'+id.slice(4)+'/view.json')
+    data={spec:r.summary.case.mesh,xy:r.xy,tri:r.tri,metrics:r.summary.mesh,quality:r.quality,bad:r.bad}
+  }else data=await fetchJson('/grid/'+id)
+  if(data.spec.geometry.asset!==c.mesh.geometry.asset||data.spec.bulk_mm!==c.mesh.bulk_mm||
+    !!data.spec.improve_quality!==!!c.mesh.improve_quality)throw Error('Сетка не соответствует детали.')
+  return {...data,id}
+}
 async function openGrid(c,id){
-  const data=await fetchJson('/grid/'+id)
+  const data=await savedGrid(c,id)
   load(c);useGrid(data)
 }
 async function buildGrid(auto=false){
@@ -291,7 +313,7 @@ async function solve(saved){
     const data=await fetchJson('/run/'+id+'/view.json')
     if(saved)load(data.summary.case)
     active=data;run=id;tab='view';angled=true
-    grid={key:JSON.stringify(current().mesh),xy:data.xy,tri:data.tri,metrics:data.summary.mesh,quality:data.quality,bad:data.bad}
+    grid={id:'run:'+id,key:JSON.stringify(current().mesh),xy:data.xy,tri:data.tri,metrics:data.summary.mesh,quality:data.quality,bad:data.bad}
     sessionStorage.setItem('latest',id)
     if(innerWidth<=760)document.body.classList.remove('drawer')
   }catch(e){
@@ -334,7 +356,7 @@ drop.ondrop=e=>{
 function openGeometry(data){
   cad=data
   load(stepCase(data))
-  grid={...data,key:JSON.stringify(current().mesh)}
+  grid={...data,id:'import',key:JSON.stringify(current().mesh)}
   render()
 }
 async function importFile(file){
@@ -363,22 +385,42 @@ new MutationObserver(()=>{
   for(const id of ['importStep','reset'])$(id).disabled=!!busy||$('form').inert
   $('submit').disabled=!!busy||$('form').inert||!!validate(current())
 }).observe($('form'),{attributes:true,attributeFilter:['inert']})
+async function resumeGeometry(key){
+  if(busy||!key||!/^[a-f0-9]{32}$/.test(key))return
+  issue('')
+  lock('Открываем деталь…')
+  $('resumeProject').disabled=true
+  let latest
+  try{
+    const data=await fetchJson('/cad/'+key)
+    const draft=JSON.parse(localStorage.getItem('diploma-work-'+key)||'null')
+    if(!draft||draft.case?.mesh?.geometry?.asset!==key)openGeometry(data)
+    else{
+      const c=await fetchJson('/workspace',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft.case)})
+      cad=data
+      load(c)
+      if(keys.includes(draft.stage)&&!['view','checks'].includes(draft.stage))tab=draft.stage
+      if(draft.grid)grid={...await savedGrid(c,draft.grid),key:JSON.stringify(current().mesh)}
+      if(/^[a-f0-9]{32}$/.test(draft.run)&&draft.grid==='run:'+draft.run)latest=draft.run
+    }
+  }catch(e){sessionStorage.removeItem('geometry');issue(e.message)}
+  finally{lock();$('resumeProject').disabled=false}
+  if(latest)await solve(latest)
+}
 settings(fetchJson)
 try{
-  const latest=sessionStorage.getItem('latest')
   const savedAsset=sessionStorage.getItem('geometry')
   studies=setupStudies({current,validate,load,solve,fetchJson,busy:()=>busy})
   assistant=setupAssistant({current,validate,fetchJson,load,solve,studies,openGrid,
-    run:()=>run,busy:()=>busy})
+    workspace,busy:()=>busy})
   render()
   await studies.resume()
-  if(!initial&&savedAsset){
-    try{
-      const saved=await fetchJson('/cad/'+savedAsset)
-      if(!initial&&!busy){
-        openGeometry(saved)
-        if(latest)await solve(latest)
-      }
-    }catch(e){sessionStorage.removeItem('geometry');issue(e.message)}
+  const last=localStorage.getItem('diploma-last')
+  if(last){
+    const draft=JSON.parse(localStorage.getItem('diploma-work-'+last)||'null')
+    $('resumeProject').hidden=false
+    $('resumeProject').textContent='Продолжить · '+(draft?.filename||'Последняя деталь')
+    $('resumeProject').onclick=()=>resumeGeometry(last)
   }
+  if(!initial&&savedAsset)await resumeGeometry(savedAsset)
 }catch(e){issue(e.message)}

@@ -59,11 +59,16 @@ def mesh_preview(payload):
 
 
 def agent_grid(spec):
-    data = mesh_preview(spec.model_dump_json().encode())
+    data = save_grid(mesh_preview(spec.model_dump_json().encode()))
+    return data["id"], data["metrics"]
+
+
+def save_grid(data):
     key = uuid.uuid4().hex
+    data["id"] = key
     GRIDS.mkdir(parents=True, exist_ok=True)
     (GRIDS/f"{key}.json").write_text(json.dumps(data, allow_nan=False, separators=(",", ":")))
-    return key, data["metrics"]
+    return data
 
 
 def import_step(payload, filename=""):
@@ -225,6 +230,9 @@ class Handler(BaseHTTPRequestHandler):
         conversation = re.fullmatch(r"/agent/([0-9a-f]{32})", route)
         if conversation:
             return self.reply(ASSISTANT.snapshot(conversation[1]))
+        chats = re.fullmatch(r"/chats/([0-9a-f]{32})", route)
+        if chats:
+            return self.reply(ASSISTANT.memory.chats(chats[1]))
         if route == "/agent/config":
             try:
                 return self.reply(public_config())
@@ -283,10 +291,12 @@ class Handler(BaseHTTPRequestHandler):
                 save_profile(payload)
                 return self.reply(public_config())
             if self.path == "/mesh":
-                return self.reply(mesh_preview(payload))
+                return self.reply(save_grid(mesh_preview(payload)))
             if self.path == "/mesh/quality":
                 spec = quality_spec(Geometry.model_validate_json(payload))
-                return self.reply(mesh_preview(spec.model_dump_json().encode()))
+                return self.reply(save_grid(mesh_preview(spec.model_dump_json().encode())))
+            if self.path == "/workspace":
+                return self.reply(Case.model_validate_json(payload).model_dump())
             if self.path == "/agent":
                 msg = Message.model_validate_json(payload)
                 ASSISTANT.start(msg)

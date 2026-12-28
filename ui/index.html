@@ -58,6 +58,7 @@
     <h1 id="startTitle">Выберите геометрию</h1>
     <p id="dropHint" role="status">Перетащите сюда файл STEP или откройте его с компьютера.</p>
     <button type="button" class="primary" id="chooseFile"><i data-icon="folder"></i>Выбрать файл</button>
+    <button type="button" id="resumeProject" class="text" hidden></button>
     <small>Одна плоская грань, параллельная XY · .step или .stp · до 5 МБ</small>
   </div>
 </section>
@@ -158,6 +159,7 @@
       <button class="iconBtn" title="Новый чат" aria-label="Новый чат" id="newChat"><i data-icon="compose"></i></button>
       <button class="iconBtn" title="Закрыть чат" aria-label="Закрыть чат" id="closeChat"><i data-icon="close"></i></button>
     </div>
+    <select id="chatList" aria-label="Диалоги этой детали" hidden></select>
     <div class="contextLine"><i data-icon="cube"></i><span id="context"></span></div>
     <div id="tokenMeter" role="status" hidden></div>
   </div>
@@ -168,15 +170,12 @@
       <textarea id="prompt" rows="2" maxlength="600" placeholder="Опишите задачу…" aria-label="Команда агенту" required></textarea>
       <div class="composeBar">
         <button type="button" class="iconBtn" id="commands" title="Примеры команд" aria-label="Примеры команд"><i data-icon="terminal"></i></button>
-        <select id="provider" aria-label="Режим агента">
-          <option value="local">Локальные команды</option>
-          <option value="api">LLM через API</option>
-        </select>
+        <select id="chatProfile" aria-label="Подключение API"></select>
+        <button type="button" id="recheck" title="Настройки API" aria-label="Настройки API" class="iconBtn"><i data-icon="props"></i></button>
         <button id="send" aria-label="Отправить команду" title="Отправить команду"><i data-icon="up"></i></button>
       </div>
     </form>
-    <div id="cloudNote" hidden>
-      <div class="row"><select id="chatProfile" aria-label="Подключение API"></select><button id="recheck" title="Настройки API" aria-label="Настройки API" class="iconBtn"><i data-icon="props"></i></button></div>
+    <div id="cloudNote">
       <span id="keyStatus" role="status"></span>
     </div>
     <div id="chatError" role="alert" hidden></div>

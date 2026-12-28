@@ -3,8 +3,7 @@ import {num} from './plot.js'
 
 const $=id=>document.getElementById(id)
 const uuid=()=>crypto.randomUUID().replaceAll('-','')
-const cloudWelcome='Опишите задачу для открытой детали. Параметры возьму из формы.'
-const welcome='Здесь можно построить сетку, изменить параметры или запустить расчёт загруженной детали.'
+const welcome='Могу оценить сетку и объяснить расчёт. Учитываю текущие параметры и переписку в этом чате.'
 function element(type,text,css=''){
   const el=document.createElement(type)
   el.textContent=text
@@ -17,37 +16,32 @@ function button(text,click){
   b.onclick=click
   return b
 }
-export function setupAssistant({current,validate,fetchJson,load,solve,studies,run,busy,openGrid}){
+export function setupAssistant({current,validate,fetchJson,load,solve,studies,workspace,busy,openGrid}){
   const panel=$('assistant'), log=$('transcript'), prompt=$('prompt')
   let id,storageKey,timer,working=false,lastPaint=''
-  const provider=$('provider')
-  let turnsShown=[]
-  const cloud=()=>provider.value==='api'
+  const chats=$('chatList')
+  const profileKey='diploma-api-profile'
   const profile=$('chatProfile')
   let profiles=[]
   function keyHint(){
     const item=profiles.find(p=>p.id===profile.value)
-    $('keyStatus').textContent=item?.configured?'Текст и параметры формы будут отправлены в выбранный API.':'Укажите ключ в настройках.'
+    $('keyStatus').textContent=item?.configured?'API получит сообщение, контекст чата и сводку проекта.':'Укажите ключ в настройках.'
   }
-  profile.onchange=keyHint
+  profile.onchange=()=>{localStorage.setItem(profileKey,profile.value);keyHint()}
   async function checkKey(){
     $('keyStatus').textContent='Проверяю настройки…'
     try{
       const config=await fetchJson('/agent/config')
       profiles=config.profiles
       profile.replaceChildren(...profiles.map(p=>new Option(p.name,p.id)))
-      profile.value=config.active
+      const saved=localStorage.getItem(profileKey)
+      profile.value=profiles.some(p=>p.id===saved)?saved:config.active
       keyHint()
     }catch(e){$('keyStatus').textContent=e.message}
   }
-  provider.onchange=()=>{
-    error()
-    $('cloudNote').hidden=!cloud()
-    if(cloud())checkKey()
-    paint(turnsShown)
-  }
+  checkKey()
   $('recheck').onclick=()=>$('settingsBtn').click()
-  document.addEventListener('keySaved',()=>{if(cloud())checkKey()})
+  document.addEventListener('keySaved',()=>{localStorage.removeItem(profileKey);checkKey()})
   const storage=()=>localStorage.setItem(storageKey,id)
   const post=(url,body)=>fetchJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   function error(msg=''){
@@ -56,7 +50,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   }
   function lock(enabled){
     working=enabled
-    provider.disabled=profile.disabled=enabled
+    chats.disabled=profile.disabled=enabled
     $('send').disabled=enabled
     $('newChat').disabled=enabled
     $('commands').disabled=enabled
@@ -69,16 +63,32 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     $('agentBtn').setAttribute('aria-expanded',String(open))
     if(open){log.scrollTop=log.scrollHeight;prompt.focus({preventScroll:true})}
   }
+  async function listChats(){
+    const key=id, asset=current()?.mesh.geometry.asset
+    if(!asset)return
+    try{
+      const rows=await fetchJson('/chats/'+asset)
+      if(id!==key)return
+      if(!rows.some(row=>row.id===id))rows.unshift({title:'Текущий чат',id})
+      chats.replaceChildren(...rows.map(row=>new Option(row.title,row.id)))
+      chats.value=id
+      chats.hidden=rows.length<2
+    }catch(e){error(e.message)}
+  }
+  function selectChat(key){
+    clearTimeout(timer)
+    id=key
+    storage();lastPaint='';prompt.value='';expanded.clear();error();paint([]);refresh();listChats()
+  }
+  chats.onchange=()=>selectChat(chats.value)
   function context(){
     const c=current()
     if(!c?.edges)return
     const g=c.mesh.geometry
     const key='diploma-chat-'+g.asset
     if(storageKey!==key){
-      clearTimeout(timer)
       storageKey=key
-      id=localStorage.getItem(key)||uuid()
-      storage();lastPaint='';prompt.value='';expanded.clear();error();paint([]);refresh()
+      selectChat(localStorage.getItem(key)||uuid())
     }
     $('context').textContent=$('fileName').textContent+' · '+num(g.length_mm)+' × '+num(g.height_mm)+' × '+num(c.thickness_mm)+' мм · '+num(c.force_N)+' Н'
   }
@@ -87,7 +97,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     prompt.focus({preventScroll:true})
   }
   async function display(t,manual){
-    if(busy()||studies.running())return
+    if(busy()||studies.running()||(manual&&working))return
     if(t.study){
       await studies.restore(await fetchJson('/study/'+t.study+'/experiment.json'))
     }else{
@@ -141,10 +151,10 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   }
   const remote=t=>t.provider&&t.provider!=='local'
   const count=n=>n.toLocaleString('ru-RU')
-  const pending=t=>t.status==='working'&&t.steps?.length===1&&t.tokens==null
+  const pending=t=>t.status==='working'&&t.tokens==null
   function tokenMeter(turns){
     const meter=$('tokenMeter'),calls=turns.filter(remote)
-    meter.hidden=!calls.length&&!cloud()
+    meter.hidden=!calls.length
     const last=calls.at(-1)
     const sum=calls.reduce((total,t)=>total+(t.tokens??0),0)
     const incomplete=calls.some(t=>t.tokens==null&&!pending(t))
@@ -161,8 +171,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     return element('div',parts.length?'Токены · '+parts.join(' · '):pending(t)?'Ожидаю расход токенов от API…':'API не сообщил расход токенов','tokenLine')
   }
   function paint(turns){
-    turnsShown=turns
-    const key=provider.value+JSON.stringify(turns.at(-1))
+    const key=JSON.stringify(turns.at(-1))
     if(lastPaint===key){tick();return}
     lastPaint=key
     const atBottom=log.scrollTop+log.clientHeight>=log.scrollHeight-64
@@ -172,9 +181,9 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     if(!turns.length){
       const intro=element('div','','intro')
       intro.innerHTML='<span class="agentMark">'+icon('spark')+'</span><h3>Что рассчитаем?</h3>'
-      intro.append(element('p',cloud()?cloudWelcome:welcome))
+      intro.append(element('p',welcome))
       for(const [symbol,label,cmd] of [['cube','Показать параметры','Покажи параметры'],
-        ['mesh','Проверить качество сетки','Построй качественную сетку'],['chart','Исследовать нагрузку','Сила от 2 до 8 кН с шагом 2 кН']]){
+        ['mesh','Проверить качество сетки','Оцени качество текущей сетки без перестроения'],['chart','Исследовать нагрузку','Сила от 2 до 8 кН с шагом 2 кН']]){
         const b=button(label,()=>suggest(cmd))
         b.insertAdjacentHTML('afterbegin',icon(symbol))
         b.insertAdjacentHTML('beforeend',icon('corner'))
@@ -187,7 +196,8 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
       const reply=element('article','','agentReply')
       const header=element('div','','replyHead')
       header.innerHTML=icon('spark')+'<b>Агент</b>'
-      header.append(element('span',remote(t)?'API':'Локально'))
+      const info=t.history_messages?' · Контекст '+t.history_messages+' сообщ.'+(t.summary_items?' + сводка':''):''
+      header.append(element('span',remote(t)?'API'+info:'Архив'))
       reply.append(header)
       if(i!==turns.length-1&&!expanded.has(t.id))expanded.set(t.id,false)
       const track=timeline(t)
@@ -202,6 +212,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
         continue
       }
       const answer=t.provider==='openrouter'?t.answer.replace(/openrouter/gi,'API'):t.answer
+      if(t.tool==='reply')reply.append(element('div','Ответ модели · без запуска инструментов','tokenLine'))
       reply.append(element('div',answer,t.status==='error'?'warning':'answer'))
       if(remote(t))reply.append(tokenLine(t))
       const link=(label,target)=>{
@@ -209,6 +220,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
         b.insertAdjacentHTML('beforeend',icon('arrow'))
         reply.append(b)
       }
+      if(t.version)reply.append(element('div','Сетка №'+t.version,'tokenLine'))
       if(t.run)link('Открыть расчёт',t)
       if(t.study)link('Открыть эксперимент',t)
       if(t.preview)link(t.grid?'Открыть сетку':'Показать схему',t)
@@ -222,6 +234,10 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     try{
       const snapshot=await fetchJson('/agent/'+id)
       if(snapshot.id!==id)return
+      if(snapshot.asset&&snapshot.asset!==current()?.mesh.geometry.asset){
+        selectChat(uuid())
+        return
+      }
       const last=snapshot.turns.at(-1)
       paint(snapshot.turns)
       if(last?.status==='working'){
@@ -233,6 +249,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
         await display(last,false)
       }
       lock(false)
+      if(request)listChats()
     }catch(e){lock(false);error(e.message)}
   }
   async function send(text){
@@ -240,11 +257,11 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     if(busy()||studies.running()){error('Дождитесь завершения текущего расчёта.');return}
     const c=current(),issue=validate(c)
     if(issue){error(issue);return}
-    if(cloud()&&!profiles.find(p=>p.id===profile.value)?.configured){error('Настройте подключение API.');return}
+    if(!profiles.find(p=>p.id===profile.value)?.configured){error('Настройте подключение API.');return}
     const request=uuid()
     lock(true);error()
     try{
-      await post('/agent',{conversation:id,request,text,case:c,run:run(),provider:provider.value,profile:cloud()?profile.value:null})
+      await post('/agent',{conversation:id,request,text,case:c,...workspace(),provider:"api",profile:profile.value})
       prompt.value=''
       log.scrollTop=log.scrollHeight
       await refresh(request)
@@ -257,7 +274,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   }
   $('agentBtn').onclick=()=>toggle(panel.hidden)
   $('closeChat').onclick=()=>toggle(false)
-  $('newChat').onclick=()=>{id=uuid();storage();lastPaint='';prompt.value='';error();paint([])}
+  $('newChat').onclick=()=>selectChat(uuid())
   $('commands').onclick=()=>suggest('Помощь')
   $('chatForm').onsubmit=e=>{e.preventDefault();send(prompt.value.trim())}
   prompt.onkeydown=e=>{

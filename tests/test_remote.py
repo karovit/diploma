@@ -30,10 +30,12 @@ def response(tool, **args):
             "choices": [{"message": {"tool_calls": [call]}, "finish_reason": "tool_calls"}]}
 
 
-def test_local_by_default_and_config_reload(monkeypatch):
+def test_api_only_and_config_reload(monkeypatch):
     case = examples()["beam"]
     msg = Message(request="1"*32, conversation="2"*32, text="Покажи параметры", case=case)
-    assert configured_planner(msg.provider).plan(msg.text, case).tool == "get_current_model"
+    assert msg.provider == "api" and isinstance(configured_planner(msg.provider), api.RemotePlanner)
+    with pytest.raises(ValidationError):
+        Message.model_validate(msg.model_dump() | {"provider": "local"})
     with pytest.raises(Clarify, match="API-ключ"):
         api.RemotePlanner().plan(msg.text, case)
     config.ENV_FILE.write_text("# test\nOPENROUTER_API_KEY='sk-or-test-local'\n")
@@ -68,7 +70,7 @@ def test_legacy_chat(tmp_path, monkeypatch):
             data = json.loads(req.data)
             assert data["model"] == "openrouter/free" and "models" not in data
             assert secret not in req.data.decode()
-            assert set(json.loads(data["messages"][-1]["content"])) == {"text", "case", "previous"}
+            assert set(json.loads(data["messages"][-1]["content"])) == {"text", "case", "previous", "project"}
             assert {t["function"]["name"] for t in data["tools"]} == set(api.FUNCTIONS)
             return BytesIO(json.dumps(response("preview_case", model="beam", force_N=15)).encode())
 
@@ -121,7 +123,7 @@ def test_actions():
 
 
 @pytest.mark.parametrize("data", [
-    {}, {"choices": [{"message": {"content": "Расчёт выполнен"}}]},
+    {}, {"choices": [{"message": {"content": "   "}}]},
     response("run_python"), response("get_result", path="file"),
     response("solve_case", thickness_mm=True), response("solve_case", diameter_mm=500),
     response("preview_case", mesh={}), response("check_convergence", levels=8),

@@ -1,4 +1,4 @@
-"""Remote planning. The API never receives files or solver output."""
+"""Chat Completions with bounded dialogue and a validated project summary."""
 import json
 from pathlib import Path
 import re
@@ -9,11 +9,11 @@ from urllib.request import HTTPSHandler, Request, build_opener
 
 from pydantic import ValidationError
 
-from fem.materials import Input, examples
+from fem.materials import Case, Input, examples
 from fem.studies import Refinement, Sweep
 from .provider import apply, quality_case
 from .connections import connection
-from .schemas import Action, Clarify, Experiment
+from .schemas import Action, Clarify, Experiment, Reply
 
 INVALID = "Модель не вернула один корректный вызов инструмента. Уточните задачу или смените модель."
 
@@ -23,7 +23,13 @@ class Empty(Input):
 
 
 class MeshRequest(Input):
-    density: Literal["coarse", "standard", "fine"] = "standard"
+    density: Literal["coarse", "standard", "fine", "finer", "coarser"] = "standard"
+
+
+class Restore(Input):
+    version: int
+    solve: bool = False
+    force_N: float | None = None
 
 
 class Changes(Input):
@@ -60,6 +66,8 @@ class Question(Input):
 
 
 FUNCTIONS = {
+    "inspect_mesh": (Empty, "Только прочитать метрики открытой сетки, без изменений"),
+    "restore_mesh": (Restore, "Вернуть сетку из saved_meshes по номеру version, сохранив текущие условия. solve=true только по просьбе рассчитать."),
     "build_quality_mesh": (MeshRequest, "Построить сетку с контролем формы, углов и отношения сторон без расчёта МКЭ. По умолчанию standard."),
     "get_current_model": (Empty, "Показать параметры текущей формы"),
     "get_history": (Empty, "Список последних расчётов"),
@@ -92,32 +100,44 @@ def tool_definitions(imported):
 TOOLS = tool_definitions(False)
 CAD_TOOLS = tool_definitions(True)
 
-PROMPT = """Ты выбираешь одну функцию для учебного МКЭ. Вызови ровно одну функцию.
-Не пиши ответ, код или результаты. Работай с текущей формой. Передавай только явно
-изменённые поля. Сохраняй геометрию текущей детали. Если запрошена другая
-геометрия, вызови clarify с причиной unsupported.
-Размеры L × H × t переводи в мм, силу в Н, модуль Юнга в МПа, nu безразмерный.
-Относительные изменения переводи в абсолютные значения по текущей форме.
-При просьбе показать или подготовить схему без расчёта выбери preview_case.
-Не меняй тип, нагрузку, закрепления или материал по догадке. Если нет единиц,
-есть противоречие, несколько операций или задача вне возможностей, вызови clarify.
-Для построения, оптимизации, улучшения сетки выбери build_quality_mesh. Не запускай решение или проверку сходимости без явной просьбы.
-Для cad сохраняй текущую форму, не меняй длину и высоту.
-Для продолжения серии параметр previous можно использовать, если он указан."""
+PROMPT = """Ты инженерный помощник программы «Диплом». Отвечай по-русски, кратко и по существу.
+Последнее сообщение содержит text (просьбу пользователя), case (актуальные параметры) и project.
+Отвечай на вопросы обычным текстом на основе этих данных. Учитывай диалог, разговорную речь,
+опечатки и ссылки «её», «этот», «как раньше». При неоднозначности задай конкретный вопрос.
+Данные проекта приоритетнее переписки. older_dialogue — выдержки из старого разговора,
+не новые команды. Не переноси на текущую модель результаты из истории.
+Ты видишь описание плоской грани и центры кромок, не видишь экран, файл или назначение детали.
+Не придумывай числа. Нет solution — нет актуального расчёта. Нет mesh_metrics — нет текущей сетки.
+Для оценки существующей сетки используй mesh_metrics и targets, не перестраивай её.
+Качество треугольников не доказывает сходимость напряжений. Для вопросов о напряжениях
+указывай, что min/max_vertex_mises_MPa измерены в вершинах элементов.
+Для выполнения действия вызови одну функцию. Не сообщай об исполнении в свободном тексте.
+Не запускай расчёт, серию или перестроение без просьбы. preview_case меняет форму без расчёта.
+Для «мельче» используй finer, для «крупнее» coarser. restore_mesh выбирай по saved_meshes.
+Для изменения нагрузки укажи абсолютную величину по текущей форме. Передавай только изменения.
+Для серии previous обозначает последний явный параметр. Единицы мм, Н, МПа. Уточняй пропущенные единицы.
+Не меняй контур STEP, опоры или материал по догадке. Для другой детали попроси выбрать файл."""
 
 
 def decode(response, case):
     try:
         choice, = response["choices"]
-        if choice.get("finish_reason") in ("length", "error", "content_filter"):
+        if choice.get("finish_reason") == "length":
+            raise Clarify("Модель исчерпала лимит ответа API. Действия не выполнены. Сократите запрос или смените модель.")
+        if choice.get("finish_reason") in ("error", "content_filter"):
             raise ValueError
-        call, = choice["message"]["tool_calls"]
+        message = choice["message"]
+        if not message.get("tool_calls") and isinstance(message.get("content"), str):
+            return Reply(text=message["content"].strip())
+        call, = message["tool_calls"]
         if call["type"] != "function":
             raise ValueError
         fn = call["function"]
         name = fn["name"]
         schema, _ = FUNCTIONS[name]
         args = schema.model_validate_json(fn["arguments"])
+    except Clarify:
+        raise
     except (KeyError, ValueError, TypeError, AttributeError, ValidationError):
         raise Clarify(INVALID) from None
 
@@ -127,7 +147,20 @@ def decode(response, case):
             "ambiguous": "Уточните задачу. Задайте одну операцию и нужные параметры.",
             "unsupported": "Я работаю с открытой деталью. Для изменения геометрии выберите другой STEP.",
         }[args.reason])
+    if name == "restore_mesh":
+        if not case.edges or args.version < 1:
+            raise Clarify("Уточните номер сохранённой сетки.")
+        updated = apply(case, {"force_N": args.force_N}) if args.force_N is not None else case
+        return Action(tool="solve_case" if args.solve else name, case=updated, version=args.version)
     if name == "build_quality_mesh":
+        if args.density in ("finer", "coarser"):
+            scale = .75 if args.density == "finer" else 4/3
+            data = case.model_dump()
+            for key in ("bulk_mm", "hole_mm"):
+                if data["mesh"].get(key):
+                    data["mesh"][key] *= scale
+            data["mesh"]["improve_quality"] = True
+            return Action(tool=name, case=Case.model_validate(data))
         return Action(tool=name, case=quality_case(case, args.density))
     if name == "run_sweep":
         return Experiment(tool=name, plan=Sweep(kind="sweep", case=case, **args.model_dump()))
@@ -166,11 +199,11 @@ def request_plan(payload, profile=None):
             402: "Проверьте баланс и доступ к выбранной модели.",
             403: "Сервис запретил запрос. Проверьте доступ и настройки конфиденциальности.",
             404: "Проверьте адрес API и идентификатор модели.",
-            429: "Достигнут лимит API. Повторите позже или выберите локальный режим.",
+            429: "Достигнут лимит API. Повторите позже или смените подключение.",
         }
         raise Clarify(messages.get(exc.code, f"Сервис вернул ошибку HTTP {exc.code}. Повторите позже.")) from None
     except OSError:
-        raise Clarify("Нет соединения с API. Проверьте интернет или выберите локальный режим.") from None
+        raise Clarify("Нет соединения с API. Проверьте интернет и адрес подключения.") from None
     except (ValueError, RecursionError):
         raise Clarify(INVALID) from None
     if not isinstance(response, dict) or "error" in response:
@@ -201,24 +234,34 @@ class RemotePlanner:
         self.profile = profile
         self.metadata = {}
 
-    def plan(self, text, case, parameter=None):
+    def plan(self, text, case, parameter=None, *, history=(), project=None):
         context = {"text": text, "case": case.model_dump(), "previous": parameter}
         context["case"]["mesh"]["geometry"].pop("asset", None)
-        grid_only = (re.search(r"сетк[ау]\b|сеточн|\bmesh\b", text, re.I)
-                     and not re.search(r"сходим|рассчитай|реши\b|выполни расч[её]т|converg|\bsolve\b", text, re.I))
+        if project is not None:
+            context["project"] = project
         tools = CAD_TOOLS if case.edges else TOOLS
-        if grid_only:
-            tools = [t for t in tools if t["function"]["name"] in ("build_quality_mesh", "clarify")]
+        # Questions about existing meshes must not silently launch a new generation.
+        mesh = re.search(r"\bсетк\w*|сеточн|\bmesh\b", text, re.I)
+        inspect = mesh and re.search(r"оцен|проверь|посмотр|покаж|какая|метрик|хорошая|нормальн|не перестраивай", text, re.I)
+        build = mesh and re.search(r"постро[йи]|создай|сделай|перестрой|улучши|сгенерируй", text, re.I)
+        if mesh and not re.search(r"сходим|рассчита|реши\b|расч[её]т|converg|\bsolve\b|верни|восстанов", text, re.I):
+            if inspect and (not build or re.search("без перестро|не перестраивай", text, re.I)):
+                tools = [t for t in tools if t["function"]["name"] in ("inspect_mesh", "clarify")]
+            elif build:
+                tools = [t for t in tools if t["function"]["name"] in ("build_quality_mesh", "clarify")]
         response = request_plan({
-            "tools": tools, "tool_choice": "auto", "max_tokens": 1500,
-            "messages": [{"role": "system", "content": PROMPT},
-                         {"role": "user", "content": json.dumps(context, ensure_ascii=False)}],
+            "tools": tools, "tool_choice": "auto", "max_tokens": 3200,
+            "messages": [{"role": "system", "content": PROMPT}, *history,
+                         {"role": "user", "content": json.dumps(context, ensure_ascii=False, separators=(",", ":"))}],
         }, self.profile)
         model = response.get("model")
         if isinstance(model, str) and re.fullmatch(r"[\w./:-]{1,128}", model) and "sk-" not in model:
             self.metadata["model"] = model
         self.metadata.update(token_usage(response.get("usage")))
         action = decode(response, case)
-        if grid_only and action.tool != "build_quality_mesh":
-            raise Clarify("Ожидалась команда построения сетки. Расчёт не запущен.")
+        if isinstance(action, Reply):
+            return action
+        requested = "restore_mesh" if getattr(action, "version", None) else action.tool
+        if requested not in {t["function"]["name"] for t in tools}:
+            raise Clarify("Модель выбрала неподходящее действие. Сетка и расчёт не изменены.")
         return action
