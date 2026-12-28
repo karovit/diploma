@@ -37,7 +37,7 @@
       "label": "Диплом · История и текущие изменения",
       "type": "process",
       "command": "/bin/sh",
-      "args": ["-c", "g=\"$HOME/.cache/codex-runtimes/codex-primary-runtime/dependencies/bin/fallback/git\"; if [ ! -x \"$g\" ]; then g=git; fi; \"$g\" --no-pager log -5 --oneline --stat && \"$g\" status --short && \"$g\" --no-pager diff HEAD"],
+      "args": ["-c", "g=.venv/bin/project-git; if [ ! -x \"$g\" ]; then g=git; fi; \"$g\" --no-pager log -5 --oneline --stat && \"$g\" status --short && \"$g\" --no-pager diff HEAD"],
       "problemMatcher": []
     }
   ]
