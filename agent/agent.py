@@ -8,7 +8,8 @@ from .provider import configured_planner
 from .schemas import Experiment
 from .tools import study_text
 
-TASKS = {"get_history": "Чтение истории", "get_result": "Чтение результата",
+TASKS = {"build_quality_mesh": "Выбор шага по геометрии",
+         "get_history": "Чтение истории", "get_result": "Чтение результата",
          "get_current_model": "Чтение параметров", "compare_results": "Сравнение двух решений",
          "preview_case": "Подготовка геометрии", "help": "Подготовка справки",
          "run_sweep": "Проверка диапазона", "check_convergence": "Проверка плана сгущения",
@@ -100,7 +101,7 @@ class Assistant:
             else:
                 answer = self.tools.single(action, msg, state, turn, event)
                 turn["answer"] = ("Новая модель по учебному шаблону.\n" if action.template else "")+answer
-                if action.tool in ("preview_case", "solve_case"):
+                if action.tool in ("preview_case", "solve_case", "build_quality_mesh"):
                     state.update(parameter=action.parameter or previous, context=action.case.model_dump())
             turn["status"] = {"failed": "error", "interrupted": "error", "cancelled": "cancelled",
                               "partial": "partial"}.get(turn.get("study_status"), "done")

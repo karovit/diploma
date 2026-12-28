@@ -3,7 +3,7 @@ import {num} from './plot.js'
 
 const $=id=>document.getElementById(id)
 const uuid=()=>crypto.randomUUID().replaceAll('-','')
-const names={beam:'Балка',plate:'Пластина',plate_hole:'Пластина с отверстием'}
+const names={cad:'Деталь STEP',beam:'Балка',plate:'Пластина',plate_hole:'Пластина с отверстием'}
 const cloudWelcome='Опишите задачу своими словами или выберите пример. Параметры возьму из открытой модели.'
 const welcome='Выберите пример или введите команду для текущей модели. Локальный режим работает по шаблонам.'
 function element(type,text,css=''){
@@ -18,7 +18,7 @@ function button(text,click){
   b.onclick=click
   return b
 }
-export function setupAssistant({current,validate,fetchJson,load,solve,studies,run,busy}){
+export function setupAssistant({current,validate,fetchJson,load,solve,studies,run,busy,openGrid}){
   const panel=$('assistant'), log=$('transcript'), prompt=$('prompt')
   let id=localStorage.getItem('kontur-chat')||uuid(),timer,working=false,lastPaint=''
   const provider=$('provider')
@@ -85,6 +85,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     }else{
       studies.route('model')
       if(t.run)await solve(t.run)
+      else if(t.grid)await openGrid(t.preview, t.grid)
       else if(t.preview)load(t.preview)
     }
     if(manual&&window.innerWidth<=1100)toggle(false)
@@ -202,7 +203,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
       }
       if(t.run)link('Открыть расчёт',t)
       if(t.study)link('Открыть эксперимент',t)
-      if(t.preview)link('Показать схему',t)
+      if(t.preview)link(t.grid?'Открыть сетку':'Показать схему',t)
       for(const item of t.links||[])link(item.title,{run:item.id})
     }
     tick()
@@ -241,7 +242,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
       await refresh(request)
     }catch(e){lock(false);error(e.message)}
   }
-  for(const [image,label,cmd] of [['props','Данные','Покажи параметры'],['play','Расчёт','Рассчитай'],['chart','Сходимость','Проверь сходимость 2%']]){
+  for(const [image,label,cmd] of [['mesh','Сетка','Построй качественную сетку'],['play','Расчёт','Рассчитай'],['chart','Сходимость','Проверь сходимость 2%']]){
     const b=button(label,()=>suggest(cmd))
     b.insertAdjacentHTML('afterbegin',icon(image))
     $('quick').append(b)

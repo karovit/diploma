@@ -11,7 +11,7 @@ from pydantic import ValidationError
 
 from fem.materials import Input, examples
 from fem.studies import Refinement, Sweep
-from .provider import apply
+from .provider import apply, quality_case
 from .connections import connection
 from .schemas import Action, Clarify, Experiment
 
@@ -20,6 +20,10 @@ INVALID = "Модель не вернула один корректный выз
 
 class Empty(Input):
     pass
+
+
+class MeshRequest(Input):
+    density: Literal["coarse", "standard", "fine"] = "standard"
 
 
 class Changes(Input):
@@ -56,6 +60,7 @@ class Question(Input):
 
 
 FUNCTIONS = {
+    "build_quality_mesh": (MeshRequest, "Построить сетку с контролем формы, углов и отношения сторон без расчёта МКЭ. По умолчанию standard."),
     "get_current_model": (Empty, "Показать параметры текущей формы"),
     "get_history": (Empty, "Список последних расчётов"),
     "get_result": (Empty, "Прочитать результат без нового расчёта"),
@@ -80,6 +85,8 @@ PROMPT = """Ты выбираешь одну функцию для учебно�
 При просьбе показать или подготовить схему без расчёта выбери preview_case.
 Не меняй тип, нагрузку, закрепления или материал по догадке. Если нет единиц,
 есть противоречие, несколько операций или задача вне возможностей, вызови clarify.
+Для построения, оптимизации, улучшения сетки выбери build_quality_mesh. Не запускай решение или проверку сходимости без явной просьбы.
+Для cad сохраняй текущую форму, не меняй длину и высоту.
 Для продолжения серии параметр previous можно использовать, если он указан."""
 
 
@@ -102,8 +109,10 @@ def decode(response, case):
         raise Clarify({
             "units": "Укажите единицы размеров, нагрузки или модуля Юнга.",
             "ambiguous": "Уточните задачу. Задайте одну операцию и нужные параметры.",
-            "unsupported": "Доступны пластина, пластина с отверстием и консольная балка. Напишите «Помощь».",
+            "unsupported": "Доступны плоская деталь STEP, две пластины и консольная балка. Напишите «Помощь».",
         }[args.reason])
+    if name == "build_quality_mesh":
+        return Action(tool=name, case=quality_case(case, args.density))
     if name == "run_sweep":
         return Experiment(tool=name, plan=Sweep(kind="sweep", case=case, **args.model_dump()))
     if name == "check_convergence":
@@ -176,8 +185,12 @@ class RemotePlanner:
 
     def plan(self, text, case, parameter=None):
         context = {"text": text, "case": case.model_dump(), "previous": parameter}
+        context["case"]["mesh"]["geometry"].pop("asset", None)
+        grid_only = (re.search(r"сетк[ау]\b|сеточн|\bmesh\b", text, re.I)
+                     and not re.search(r"сходим|рассчитай|реши\b|выполни расч[её]т|converg|\bsolve\b", text, re.I))
+        tools = [t for t in TOOLS if t["function"]["name"] in ("build_quality_mesh", "clarify")] if grid_only else TOOLS
         response = request_plan({
-            "tools": TOOLS, "tool_choice": "auto", "max_tokens": 1500,
+            "tools": tools, "tool_choice": "auto", "max_tokens": 1500,
             "messages": [{"role": "system", "content": PROMPT},
                          {"role": "user", "content": json.dumps(context, ensure_ascii=False)}],
         }, self.profile)
@@ -185,4 +198,7 @@ class RemotePlanner:
         if isinstance(model, str) and re.fullmatch(r"[\w./:-]{1,128}", model) and "sk-" not in model:
             self.metadata["model"] = model
         self.metadata.update(token_usage(response.get("usage")))
-        return decode(response, case)
+        action = decode(response, case)
+        if grid_only and action.tool != "build_quality_mesh":
+            raise Clarify("Ожидалась команда построения сетки. Расчёт не запущен.")
+        return action

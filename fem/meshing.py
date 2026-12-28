@@ -1,14 +1,16 @@
 """Gmsh to scikit-fem adapter for linear geometry with named facets."""
 
-from math import pi
+from math import pi, sqrt
 
 import gmsh
 import numpy as np
-from pydantic import BaseModel, ConfigDict, PositiveFloat, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 from skfem import MeshTri
 
+from . import cad
+from .quality import mesh_metrics, improve
 from .geometry import Geometry, build_surface
 
 
@@ -17,6 +19,7 @@ class MeshSpec(BaseModel):
     geometry: Geometry
     bulk_mm: PositiveFloat
     hole_mm: PositiveFloat | None = None
+    improve_quality: bool = Field(default=False, strict=True, exclude_if=lambda v: not v)
 
     @model_validator(mode="after")
     def check_sizes(self):
@@ -37,9 +40,28 @@ class MeshSpec(BaseModel):
         return self
 
 
+def quality_spec(geometry, density="standard"):
+    """One size prescription derived from dimensions and feature clearance."""
+    scale = {"coarse": 1.4, "standard": 1., "fine": .65}[density]
+    short, long = sorted((geometry.length_mm, geometry.height_mm))
+    bulk = max(min(short/5, long/30)*scale, sqrt(long*short/14000))
+    hole = None
+    if geometry.diameter_mm:
+        d = geometry.diameter_mm
+        hole = min(bulk, (short-d)/5, pi*d*scale/60)
+    return MeshSpec(geometry=geometry, bulk_mm=bulk, hole_mm=hole, improve_quality=True)
+
+
 def _sizes(spec, groups):
     gmsh.option.setNumber("Mesh.MeshSizeMax", spec.bulk_mm)
     gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+    if spec.improve_quality:
+        gmsh.option.setNumber("Mesh.Algorithm", 6)
+        gmsh.option.setNumber("Mesh.Smoothing", 4)
+    if spec.geometry.asset:
+        gmsh.option.setNumber("Mesh.MinimumCirclePoints", 36)
+        gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 36)
+        gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 1)
     if not spec.hole_mm:
         return
     fields = gmsh.model.mesh.field
@@ -89,18 +111,6 @@ def _transfer(groups):
     return mesh.with_boundaries(boundaries)
 
 
-def mesh_metrics(mesh):
-    """Area and normalized triangle quality. Equilateral triangles have quality 1."""
-    a, b, c = mesh.p[:, mesh.t].transpose(1, 0, 2)
-    u, v = b - a, c - a
-    twice_area = u[0] * v[1] - u[1] * v[0]
-    if not np.all(np.isfinite(twice_area) & (twice_area > 0)):
-        raise ValueError("Вырожденный или перевёрнутый треугольник")
-    quality = 2 * np.sqrt(3) * twice_area / (u*u + v*v + (v-u)**2).sum(axis=0)
-    return dict(nodes=int(mesh.nvertices), triangles=int(mesh.nelements),
-                area_mm2=float(twice_area.sum() / 2), min_quality=float(quality.min()))
-
-
 def generate_mesh(spec: MeshSpec) -> MeshTri:
     if gmsh.isInitialized():
         raise RuntimeError("Используйте отдельный процесс или завершите текущую сессию Gmsh")
@@ -111,7 +121,13 @@ def generate_mesh(spec: MeshSpec) -> MeshTri:
         groups = build_surface(spec.geometry)
         _sizes(spec, groups)
         gmsh.model.mesh.generate(2)
+        if spec.improve_quality and len(gmsh.model.mesh.getElementsByType(2)[0]) > 60000:
+            raise ValueError("Превышен предел 60 000 элементов. Увеличьте общий шаг.")
         mesh = _transfer(groups)
+        if spec.geometry.asset:
+            mesh.p[:] -= np.asarray(cad.metadata(spec.geometry.asset)["offset"])[:, None]
+        if spec.improve_quality:
+            mesh = improve(mesh)
     finally:
         gmsh.finalize()
     graph = coo_matrix((np.ones(mesh.nfacets), tuple(mesh.facets)),
@@ -122,6 +138,8 @@ def generate_mesh(spec: MeshSpec) -> MeshTri:
     g = spec.geometry
     # Chords enclose slightly less void area than the exact circle.
     tolerance = max(g.area_mm2 * 1e-9, 0.03 * pi * ((g.diameter_mm or 0)/2)**2)
+    if g.asset:
+        tolerance = .005*g.area_mm2
     if abs(area - g.area_mm2) > tolerance:
         raise ValueError("Площадь сетки не соответствует заданной геометрии")
     return mesh

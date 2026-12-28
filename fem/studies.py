@@ -33,6 +33,8 @@ PLAN = TypeAdapter(Annotated[Sweep | Refinement, Field(discriminator="kind")])
 
 
 def sweep_cases(plan):
+    if plan.case.edges and plan.parameter in ("length_mm", "height_mm", "diameter_mm"):
+        raise ValueError("Изменяйте нагрузку, материал или толщину импортированной детали.")
     if plan.parameter == "diameter_mm" and plan.case.name != "plate_hole":
         raise ValueError("Диаметр можно менять только у пластины с отверстием.")
     a, b, step = (Decimal(str(x)) for x in (plan.start, plan.stop, plan.step))

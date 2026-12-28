@@ -3,12 +3,13 @@ import json
 import sys
 
 from .meshing import MeshSpec, generate_mesh, mesh_metrics
+from .quality import quality_map
 
 
 def preview(spec: MeshSpec):
     mesh = generate_mesh(spec)
-    return dict(metrics=mesh_metrics(mesh), xy=mesh.p.T.ravel().tolist(),
-                tri=mesh.t.T.ravel().tolist())
+    return dict(spec=spec.model_dump(), metrics=mesh_metrics(mesh), xy=mesh.p.T.ravel().tolist(),
+                tri=mesh.t.T.ravel().tolist(), **quality_map(mesh))
 
 
 if __name__ == "__main__":

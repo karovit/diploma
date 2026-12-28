@@ -8,7 +8,7 @@ from matplotlib.ticker import FuncFormatter
 import numpy as np
 
 INK, MUTED, TEAL, RED = "#132f46", "#48647a", "#00796e", "#cc4d26"
-NAMES = {"plate": "Растяжение пластины", "plate_hole": "Пластина с отверстием",
+NAMES = {"cad": "Плоская деталь STEP", "plate": "Растяжение пластины", "plate_hole": "Пластина с отверстием",
          "beam": "Изгиб консольной балки"}
 LABELS = {"sigma_xx": "Продольное напряжение  σₓₓ", "sigma_yy": "Поперечное напряжение  σᵧᵧ",
           "tau_xy": "Касательное напряжение  τₓᵧ", "mises": "Напряжение по Мизесу"}
@@ -39,6 +39,11 @@ def setup(ax, s):
     bending = s.case.name == "beam"
     ax.add_collection(LineCollection(s.mesh.p.T[s.mesh.facets.T], colors="#a9c0cd", lw=.25))
     outline(ax, s)
+    if s.case.edges:
+        for name, color in ((s.case.edges.fixed, TEAL), (s.case.edges.loaded, RED)):
+            facets = s.mesh.facets[:, s.mesh.boundaries[name]]
+            ax.add_collection(LineCollection(s.mesh.p.T[facets.T], colors=color, lw=3, zorder=4))
+        return
     ax.plot([0, 0], [0, h], color=TEAL, lw=3, zorder=4)
     if not bending and not s.case.clamp_left:
         ax.scatter(0, 0, marker="^", color=TEAL, s=60, zorder=5, clip_on=False)
@@ -99,7 +104,9 @@ def deformed(ax, s):
     artist = ax.tripcolor(*p, mesh.t.T, mag, shading="gouraud", cmap="viridis", vmin=0,
                           vmax=mag.max() or 1)
     # One continuous dash pattern per contour, independent of mesh density.
-    contours = [Rectangle((0, 0), g.length_mm, g.height_mm)]
+    contours = [] if g.asset else [Rectangle((0, 0), g.length_mm, g.height_mm)]
+    if g.asset:
+        outline(ax, s, ls="dashed")
     if g.diameter_mm:
         contours.append(Circle((g.length_mm/2, g.height_mm/2), g.diameter_mm/2))
     for contour in contours:
@@ -133,6 +140,8 @@ def report(s, path):
             setup(ax, s)
             note = "Слева заделка   ·   Справа сила вниз" if beam else "Слева заделка   ·   Справа сила вправо" if c.clamp_left else (
                 "Слева uₓ = 0   ·   В нижней левой вершине uᵧ = 0")
+            if c.edges:
+                note = "Зелёный — заделка   ·   Красный — сила по " + c.edges.direction.upper()
             label(left, top-.225, note, color=TEAL, size=10)
         elif key == "displacement":
             artist, ticks, scale = deformed(ax, s)

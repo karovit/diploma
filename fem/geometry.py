@@ -1,9 +1,10 @@
-"""Flat rectangles in mm. OCC assigns curve IDs only after the final cut."""
+"""Planar geometry in mm with stable boundary groups for examples and STEP faces."""
 
 from math import pi
 
 import gmsh
-from pydantic import BaseModel, ConfigDict, PositiveFloat, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveFloat, model_validator
+from . import cad
 
 
 class Geometry(BaseModel):
@@ -11,20 +12,29 @@ class Geometry(BaseModel):
     length_mm: PositiveFloat
     height_mm: PositiveFloat
     diameter_mm: PositiveFloat | None = None
+    asset: str | None = Field(default=None, pattern="^[a-f0-9]{32}$", exclude_if=lambda v: v is None)
 
     @model_validator(mode="after")
     def validate_hole(self):
+        if self.asset:
+            data = cad.metadata(self.asset)
+            if self.diameter_mm or self.length_mm != data["length_mm"] or self.height_mm != data["height_mm"]:
+                raise ValueError("Размеры импортированной грани заданы файлом STEP.")
         if self.diameter_mm and self.diameter_mm >= min(self.length_mm, self.height_mm):
             raise ValueError("Отверстие должно целиком лежать внутри пластины")
         return self
 
     @property
     def area_mm2(self):
+        if self.asset:
+            return cad.metadata(self.asset)["area"]
         return self.length_mm * self.height_mm - pi * ((self.diameter_mm or 0) / 2)**2
 
 
 def build_surface(shape: Geometry) -> dict[str, list[int]]:
     """Build one OCC surface and return its named boundary curves."""
+    if shape.asset:
+        return cad.build(shape.asset)
     model = gmsh.model
     occ = model.occ
     length, height = shape.length_mm, shape.height_mm

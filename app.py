@@ -21,11 +21,13 @@ from agent.connections import public_config, save_profile
 from agent.schemas import Message
 from agent.tools import Tools
 from fem.materials import Case, examples
-from fem import studies
-from fem.meshing import MeshSpec
+from fem import studies, cad
+from fem.meshing import MeshSpec, quality_spec
+from fem.geometry import Geometry
 
 ROOT = Path(__file__).resolve().parent
 RUNS = ROOT/"runs"/"interactive"
+GRIDS = ROOT/"runs"/"grids"
 STUDIES = ROOT/"runs"/"experiments"
 LOCK = threading.Lock()
 ACTIVE = None
@@ -51,6 +53,36 @@ def mesh_preview(payload):
         return json.loads(result.stdout)
     except (subprocess.SubprocessError, json.JSONDecodeError):
         raise ValueError("Не удалось построить сетку. Проверьте размеры и шаг.") from None
+    finally:
+        LOCK.release()
+
+
+def agent_grid(spec):
+    data = mesh_preview(spec.model_dump_json().encode())
+    key = uuid.uuid4().hex
+    GRIDS.mkdir(parents=True, exist_ok=True)
+    (GRIDS/f"{key}.json").write_text(json.dumps(data, allow_nan=False, separators=(",", ":")))
+    return key, data["metrics"]
+
+
+def import_step(payload):
+    if not payload.lstrip().startswith(b"ISO-10303-21;"):
+        raise ValueError("Выберите файл STEP или STP с одной плоской гранью.")
+    if not LOCK.acquire(blocking=False):
+        raise ValueError("Дождитесь завершения расчёта.")
+    try:
+        key = uuid.uuid4().hex
+        folder = cad.directory(key)
+        folder.mkdir(parents=True)
+        (folder/"source.step").write_bytes(payload)
+        result = subprocess.run([sys.executable, "-m", "fem.cad", key], cwd=ROOT, env=worker_env(),
+                                timeout=45, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if result.returncode:
+            error = folder/"error.txt"
+            raise ValueError(error.read_text() if error.exists() else "Не удалось обработать STEP.")
+        return json.loads((folder/"preview.json").read_bytes())
+    except subprocess.TimeoutExpired:
+        raise ValueError("Превышено время импорта STEP.") from None
     finally:
         LOCK.release()
 
@@ -158,7 +190,7 @@ def history():
 
 ASSISTANT = Assistant(
     Memory(ROOT/"runs"/"conversations"),
-    Tools(RUNS, submit, lambda key: experiment(STUDIES/key/"experiment.json"), history),
+    Tools(RUNS, submit, lambda key: experiment(STUDIES/key/"experiment.json"), history, agent_grid),
 )
 
 
@@ -199,13 +231,25 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/history":
             return self.reply(history())
         download = None
+        grid = re.fullmatch(r"/grid/([a-f0-9]{32})", route)
+        if grid:
+            path = GRIDS/f"{grid[1]}.json"
+            if not path.is_file():
+                return self.reply({"error": "Сохранённая сетка не найдена."}, 404)
+            return self.send_data(path.read_bytes(), "application/json")
+        imported = re.fullmatch(r"/cad/([a-f0-9]{32})", route)
+        if imported:
+            path = cad.directory(imported[1])/"preview.json"
+            if not path.is_file():
+                return self.reply({"error": "Исходная деталь STEP не найдена."}, 404)
+            return self.send_data(path.read_bytes(), "application/json")
         study = re.fullmatch(r"/study/([a-f0-9]{32})/(experiment.json|series.csv)", route)
         if study:
             path = STUDIES/study[1]/study[2]
             if path.name == "experiment.json" and path.is_file():
                 return self.reply(experiment(path))
             download = "series.csv"
-        elif route in ("/", "/style.css", "/main.js", "/interface.js", "/plot.js", "/orbit.js", "/studies.js", "/studies.css", "/agent.js", "/agent.css"):
+        elif route in ("/", "/style.css", "/main.js", "/mesh.js", "/interface.js", "/plot.js", "/orbit.js", "/studies.js", "/studies.css", "/agent.js", "/agent.css"):
             path = ROOT/"ui"/(route[1:] or "index.html")
         else:
             match = re.fullmatch(r"/run/([a-f0-9]{32})/([a-z.]+)", route)
@@ -221,13 +265,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         stop = re.fullmatch(r"/study/([a-f0-9]{32})/stop", self.path)
-        if not self.local() or self.headers.get_content_type() != "application/json":
+        uploading = self.path == "/cad"
+        if not self.local() or self.headers.get_content_type() != ("application/octet-stream" if uploading else "application/json"):
             return self.send_error(403)
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= 8192:
+            if not 0 < length <= (5_000_000 if uploading else 16384):
                 return self.send_error(413)
             payload = self.rfile.read(length)
+            if uploading:
+                return self.reply(import_step(payload))
             if self.path == "/settings/key":
                 if not self.headers.get("Origin") or self.headers.get("X-Diploma") != "settings":
                     return self.send_error(403)
@@ -235,6 +282,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(public_config())
             if self.path == "/mesh":
                 return self.reply(mesh_preview(payload))
+            if self.path == "/mesh/quality":
+                spec = quality_spec(Geometry.model_validate_json(payload))
+                return self.reply(mesh_preview(spec.model_dump_json().encode()))
             if self.path == "/agent":
                 msg = Message.model_validate_json(payload)
                 ASSISTANT.start(msg)

@@ -1,7 +1,7 @@
 import {num} from './plot.js'
 
 const $=id=>document.getElementById(id)
-const names={plate:'Сплошная пластина',plate_hole:'Пластина с отверстием',beam:'Консольная балка'}
+const names={cad:'Деталь STEP',plate:'Сплошная пластина',plate_hole:'Пластина с отверстием',beam:'Консольная балка'}
 const parameters={diameter_mm:'Диаметр, мм',thickness_mm:'Толщина, мм',length_mm:'Длина, мм',
   height_mm:'Высота, мм',force_N:'Сила, Н',E_MPa:'Модуль Юнга, МПа',nu:'Коэф. Пуассона'}
 const metrics={mises:'Макс. по Мизесу, МПа',displacement:'Макс. |u|, мм',end:'Перемещение торца, мм',
@@ -93,7 +93,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
     const hole=model==='plate_hole'
     if(mode==='sweep'){
       const param=saved?.parameter||(hole?'diameter_mm':'thickness_mm')
-      const opts=Object.keys(parameters).filter(k=>hole||k!=='diameter_mm')
+      const opts=Object.keys(parameters).filter(k=>(hole||k!=='diameter_mm')&&(!c.edges||!['length_mm','height_mm'].includes(k)))
       $('controls').innerHTML='<label>Изменяемая величина<select id="parameter">'+
         opts.map(k=>option(k,parameters[k])).join('')+'</select></label>'+
         label('start','От',0)+label('stopValue','До',0)+label('step','Шаг',1)+
@@ -143,7 +143,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
         (model==='plate_hole'?' Шаг у отверстия фиксирован для всей серии и задан здесь.':'')
     }else{
       $('count').textContent='Лимит сеток · '+(p.levels||'—')
-      $('hint').textContent='Контролируем '+({beam:'прогиб свободного торца',plate:'удлинение пластины',plate_hole:'среднее σₓₓ в полюсах отверстия'})[model]+
+      $('hint').textContent='Контролируем '+({cad:'среднее перемещение по силе',beam:'прогиб свободного торца',plate:'удлинение пластины',plate_hole:'среднее σₓₓ в полюсах отверстия'})[model]+
         '. Делим шаг сетки на заданный коэффициент до двух последовательных изменений в пределах допуска.'
     }
   }

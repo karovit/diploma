@@ -7,7 +7,7 @@ from typing import Callable
 from fem import studies
 from .schemas import Clarify
 
-NAMES = {"plate": "Сплошная пластина", "beam": "Консольная балка",
+NAMES = {"cad": "Деталь STEP", "plate": "Сплошная пластина", "beam": "Консольная балка",
          "plate_hole": "Пластина с отверстием"}
 HELP = """Команды для открытой модели
 • Покажи параметры
@@ -17,6 +17,7 @@ HELP = """Команды для открытой модели
 • Удвой силу и сравни
 • Сила от 1 до 5 кН с шагом 1 кН
 • Проверь сходимость 2%
+• Построй качественную сетку
 • Покажи результат
 • Покажи историю
 • Сравни последние два расчёта
@@ -32,16 +33,20 @@ def describe(c):
     parts = [NAMES[c.name], f"{fmt(g.length_mm)} × {fmt(g.height_mm)} × {fmt(c.thickness_mm)} мм"]
     if g.diameter_mm:
         parts.append(f"Ø {fmt(g.diameter_mm)} мм")
-    if c.clamp_left and c.name != "beam":
+    if c.edges:
+        parts.append(f"Заделка №{c.edges.fixed[5:]}, сила на №{c.edges.loaded[5:]}")
+    elif c.clamp_left and c.name != "beam":
         parts.append("Заделка слева")
     direction = "вниз" if c.name == "beam" else "вправо"
+    if c.edges:
+        direction = "по " + c.edges.direction.upper()
     grid = fmt(c.mesh.bulk_mm) + (" / " + fmt(c.mesh.hole_mm) if c.mesh.hole_mm else "")
     return " · ".join(parts) + (f"\nСила {fmt(c.force_N)} Н {direction}. E = {fmt(c.material.E_MPa)} МПа, "
                                 f"ν = {fmt(c.material.nu)}. Шаг {grid} мм.")
 
 
 def summary_text(s):
-    end = "Прогиб торца" if s["case"]["name"] == "beam" else "Удлинение"
+    end = {"beam": "Прогиб торца", "cad": "Перемещение по силе"}.get(s["case"]["name"], "Удлинение")
     text = (f"{end} {fmt(s['mean_end_along_force_mm'])} мм. "
             f"Пик по Мизесу {fmt(s['max_vertex_mises_MPa'])} МПа.")
     if "hole" in s:
@@ -73,6 +78,7 @@ class Tools:
     submit: Callable
     study: Callable
     history: Callable
+    grid: Callable | None = None
 
     def result(self, key):
         if not key or not (self.runs/key/"view.json").is_file():
@@ -85,6 +91,17 @@ class Tools:
             return HELP
         if tool == "get_current_model":
             return describe(c)
+        if tool == "build_quality_mesh":
+            event("Построение и улучшение треугольников")
+            key, m = self.grid(c.mesh)
+            event("Проверка формы, углов и длин сторон")
+            turn.update(grid=key, preview=c.model_dump())
+            status = "Все элементы прошли проверку." if m["passed"] else f"Вне порогов — {m['failed']} эл. Они выделены красным."
+            local = f", у отверстия {fmt(c.mesh.hole_mm)} мм" if c.mesh.hole_mm else ""
+            return (f"Построено {m['triangles']} элементов. Шаг {fmt(c.mesh.bulk_mm)} мм{local}.\n"
+                    f"Качество от {fmt(m['min_quality'])}, среднее {fmt(m['mean_quality'])}. "
+                    f"Углы от {fmt(m['min_angle'])}° до {fmt(m['max_angle'])}°. "
+                    f"Отношение сторон до {fmt(m['max_ratio'])}.\n{status} Расчёт прочности не запускался.")
         if tool == "preview_case":
             turn["preview"] = c.model_dump()
             return describe(c)+"\nСхема готова. Для запуска напишите «Рассчитай»."

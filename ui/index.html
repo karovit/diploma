@@ -48,8 +48,11 @@
       <option value="plate_hole">Пластина с отверстием</option>
       <option value="plate">Сплошная пластина</option>
       <option value="beam">Консольная балка</option>
+      <option value="cad" hidden>Деталь STEP</option>
     </select><i data-icon="down"></i>
   </div>
+  <button type="button" class="text" id="importStep" title="Одна плоская грань STEP в плоскости XY, до 5 МБ"><i data-icon="part"></i>STEP ↑</button>
+  <input type="file" id="cadFile" accept=".step,.stp" hidden>
   <span class="analysisType">Линейная статика</span>
   <button type="button" class="reset" id="reset" form="form" title="Вернуть исходные параметры"><i data-icon="reset"></i><span>Сбросить</span></button>
   <details id="export"><summary aria-label="Экспорт"><i data-icon="download"></i><span>Экспорт</span><i data-icon="down"></i></summary><div id="downloads"></div></details>
@@ -86,6 +89,7 @@
     <div id="stage"><canvas id="plot" aria-label="Интерактивная модель"></canvas>
       <div class="viewTitle"><h1 id="title"></h1><div id="subtitle"></div></div>
       <div id="legend"></div>
+      <div id="qualityKey" hidden><span>Вне порогов</span><span>Q &lt; 0,8</span><span>0,8–0,95</span><span>≥ 0,95</span></div>
       <div id="viewTools">
         <div class="stack">
           <button id="fit" aria-label="Вписать модель" title="Вписать модель"><i data-icon="fit"></i></button>

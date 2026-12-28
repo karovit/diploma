@@ -16,7 +16,7 @@ const lut=Array.from({length:1024},(_,n)=>{
 export function num(v,d=4){
   return v==null?'—':v.toLocaleString('ru-RU',{maximumSignificantDigits:d})
 }
-let state, zoom=1, pan=[0,0], drag, samples, unit, ratio
+let state, zoom=1, pan=[0,0], drag, samples, unit, ratio, probe
 export function show(options,reset=false){
   state=options
   mode()
@@ -46,6 +46,80 @@ function drawReference(path){
   ctx.lineWidth=1.65
   ctx.stroke(path)
   ctx.restore()
+}
+// Hit test in the camera projection, measure the actual unprojected element.
+function inspectTriangle(grid,xy,x,y){
+  for(let j=0;j<grid.tri.length;j+=3){
+    const a=2*grid.tri[j],b=2*grid.tri[j+1],c=2*grid.tri[j+2]
+    if(x<Math.min(xy[a],xy[b],xy[c])||x>Math.max(xy[a],xy[b],xy[c]))continue
+    const u=(xy[b]-xy[a])*(y-xy[a+1])-(xy[b+1]-xy[a+1])*(x-xy[a])
+    const v=(xy[c]-xy[b])*(y-xy[b+1])-(xy[c+1]-xy[b+1])*(x-xy[b])
+    const w=(xy[a]-xy[c])*(y-xy[c+1])-(xy[a+1]-xy[c+1])*(x-xy[c])
+    if(Math.min(u,v,w)<0&&Math.max(u,v,w)>0)continue
+    const p=grid.xy,length=(i,k)=>Math.hypot(p[i]-p[k],p[i+1]-p[k+1])
+    const [s,m,l]=[length(a,b),length(b,c),length(c,a)].sort((a,b)=>a-b)
+    const angle=(r,t,f)=>num(Math.acos(Math.max(-1,Math.min(1,(r*r+t*t-f*f)/(2*r*t))))*180/Math.PI,3)
+    return '№'+(j/3+1)+' · Q '+num(grid.quality[j/3],4)+' · '+angle(m,l,s)+'–'+angle(s,m,l)+'° · Lmax/Lmin '+num(l/s,3)
+  }
+}
+function drawQuality(ctx,grid,xy,ratio){
+  const failed=new Set(grid.bad)
+  const palette=['#f5bd58','#65b9be','#41a58e','#e34435']
+  for(let j=0;j<grid.quality.length;j++){
+    const q=grid.quality[j]
+    ctx.fillStyle=palette[failed.has(j)?3:q<.8?0:q<.95?1:2]
+    ctx.beginPath()
+    for(let k=0;k<3;k++){
+      const i=grid.tri[3*j+k]*2
+      ctx.lineTo(xy[i]/ratio,xy[i+1]/ratio)
+    }
+    ctx.closePath()
+    ctx.fill()
+  }
+}
+
+function cadOutline(data,view){
+  const {x,y}=view,path=new Path2D(),next=new Map(boundary(data.tri,data.xy))
+  const point=i=>[x(data.xy[2*i],data.xy[2*i+1]),y(data.xy[2*i+1],data.xy[2*i])]
+  while(next.size){
+    let index=next.keys().next().value
+    path.moveTo(...point(index))
+    while(next.has(index)){
+      const following=next.get(index)
+      next.delete(index)
+      index=following
+      path.lineTo(...point(index))
+    }
+    path.closePath()
+  }
+  return path
+}
+function conditions(data,input,view){
+  const {x,y,a,b,c,d}=view
+  const dir=input.edges.direction
+  const sign=dir.startsWith('-')?-1:1
+  const angle=dir.endsWith('x')?Math.atan2(sign*b,sign*a):Math.atan2(sign*d,sign*c)
+  for(const [id,color] of [['fixed','#087961'],['loaded','#df5229']]){
+    const pairs=data.groups[input.edges[id]]
+    if(!pairs)continue
+    const at=i=>[x(data.xy[2*i],data.xy[2*i+1]),y(data.xy[2*i+1],data.xy[2*i])]
+    ctx.beginPath();ctx.strokeStyle=color;ctx.lineWidth=4
+    for(let k=0;k<pairs.length;k+=2){
+      ctx.moveTo(...at(pairs[k]))
+      ctx.lineTo(...at(pairs[k+1]))
+    }
+    ctx.stroke()
+    if(id==='loaded'&&input.force_N){
+      const n=pairs.length/2
+      for(let j=0;j<Math.min(n,4);j++){
+        const k=2*Math.floor((j+.5)*n/Math.min(n,4))
+        const [x1,y1]=at(pairs[k]),[x2,y2]=at(pairs[k+1])
+        ctx.save();ctx.translate((x1+x2)/2,(y1+y2)/2);ctx.rotate(angle)
+        ctx.fillStyle=color;ctx.fillRect(0,-1,23,2)
+        ctx.beginPath();ctx.moveTo(30,0);ctx.lineTo(21,5);ctx.lineTo(21,-5);ctx.fill();ctx.restore()
+      }
+    }
+  }
 }
 function wire(data,xy,color,width){
   ctx.beginPath()
@@ -106,16 +180,19 @@ function draw(){
   const view=camera.project(angled,L,H,input.thickness_mm,
     (w-2*pad)*(preview ? .76 : .84),availableHeight,zoom,center)
   const {x,y,a,b,c,d,e,f,nz,scale}=view
+  const face=preview?(tab==='grid'&&grid?grid:state.cad):data
   function cap(){
+    if(g.asset)return face?cadOutline(face,view):new Path2D()
     const local=referencePath(g,u=>(u-L/2)*scale,v=>(H/2-v)*scale,scale)
     return transformPath(local,a,b,-c,-d,x(L/2),y(H/2))
   }
   decorations(a,b,c,d,e,f,scale)
-  tip.hidden=true;samples=null
+  tip.hidden=true;samples=null;probe=null
   $('fit').title='Исходный ракурс · '+Math.round(100*zoom)+'%'
   if(preview){
     const beam=input.name==='beam',data=tab==='grid'?grid:null
-    const geometry=data?{xy:data.xy,edges:boundary(data.tri,data.xy)}:outline(g)
+    if(g.asset&&!face)return
+    const geometry=face?{xy:face.xy,edges:boundary(face.tri,face.xy)}:outline(g)
     const path=cap()
     const grad=ctx.createLinearGradient(0,0,0,h)
     grad.addColorStop(0,'#e2edf9');grad.addColorStop(1,'#92afcf')
@@ -126,9 +203,13 @@ function draw(){
       for(let i=0;i<xy.length;i+=2){
         xy[i]=ratio*x(data.xy[i],data.xy[i+1]);xy[i+1]=ratio*y(data.xy[i+1],data.xy[i])
       }
-      wire(data,xy,'#2d5278',.75)
+      const paint=state.paintQuality&&data.quality
+      if(data.quality)probe=(x,y)=>inspectTriangle(data,xy,x*ratio,y*ratio)
+      if(paint)drawQuality(ctx,data,xy,ratio)
+      wire(data,xy,paint?'#173e54aa':'#2d5278',paint ? .65 : .75)
     }
-    if(tab==='load'||tab==='support'){
+    if(input.edges&&['geometry','support','load'].includes(tab)&&state.cad)conditions(state.cad,input,view)
+    if(!input.edges&&(tab==='load'||tab==='support')){
       ctx.strokeStyle='#087961';ctx.lineWidth=4
       ctx.beginPath();ctx.moveTo(x(0,0),y(0,0));ctx.lineTo(x(0,H),y(H,0));ctx.stroke()
       ctx.lineWidth=1.4
@@ -276,9 +357,10 @@ canvas.onpointermove=e=>{
     queue();return
   }
   const v=samples?.[Math.floor(e.offsetY*ratio)*canvas.width+Math.floor(e.offsetX*ratio)]
-  tip.hidden=!Number.isFinite(v)
+  const detail=probe?.(e.offsetX,e.offsetY)
+  tip.hidden=!detail&&!Number.isFinite(v)
   if(!tip.hidden){
-    tip.textContent=num(v,5)+' '+unit
+    tip.textContent=detail||num(v,5)+' '+unit
     tip.style.left=Math.max(0,Math.min(e.offsetX+12,canvas.clientWidth-tip.offsetWidth-5))+'px'
     tip.style.top=Math.max(0,e.offsetY-40)+'px'
   }

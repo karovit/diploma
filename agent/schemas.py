@@ -26,7 +26,7 @@ class Message(Input):
 
 
 class Action(Input):
-    tool: Literal["preview_case", "solve_case", "get_current_model", "get_result",
+    tool: Literal["preview_case", "solve_case", "build_quality_mesh", "get_current_model", "get_result",
                   "get_history", "compare_results", "help"]
     case: Case
     compare: bool = False

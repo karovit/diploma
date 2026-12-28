@@ -2,8 +2,10 @@ import {setupAssistant} from './agent.js'
 import {setupStudies} from './studies.js'
 import {show,num} from './plot.js'
 import {icon,settings} from './interface.js'
+import {qualityPanel,stepCase,edgeSelectors} from './mesh.js'
 const $=id=>document.getElementById(id)
 let assistant, defaults, name, active, run, tab='geometry', busy=false, studies, grid
+let cad,asset,improveQuality=false
 const steps={
   geometry:['Геометрия','cube'],material:['Материал','material'],grid:['Сетка','mesh'],
   support:['Закрепление','support'],load:['Нагрузка','force'],view:['Результаты','chart'],checks:['Проверка','verify']
@@ -27,31 +29,62 @@ $('fold').onclick=()=>{
 }
 function load(c){
   name=c.name
+  asset=c.mesh.geometry.asset
+  improveQuality=!!c.mesh.improve_quality
+  if(cad?.spec.geometry.asset!==asset)cad=null
+  if(c.edges){
+    defaults.cad=c
+    $('model').querySelector('[value="cad"]').hidden=false
+  }
   $('model').value=name
   const values={...c.mesh.geometry,...c.material,...c.mesh,...c}
   const beam=name==='beam'
   const note={material:'Изотропный материал. Плоское напряжённое состояние.',
-    load:'Равномерно по правому торцу, '+(beam?'вниз по оси Y.':'вправо по оси X.')}
+    load:c.edges?'Сила равномерно распределена по выбранной кромке.':'Равномерно по правому торцу, '+(beam?'вниз по оси Y.':'вправо по оси X.')}
   $('inputs').innerHTML=Object.entries(fields).map(([group,items])=>'<fieldset data-group="'+group+'">'+
     items.filter(([id])=>values[id]!=null).map(([id,title,unit])=>{
-      const bounds=id==='nu'?'min="-0.999999" max="0.499999"':id==='force_N'?'min="0"':'min="0.000001"'
+      const bounds=c.edges&&['length_mm','height_mm'].includes(id)?'readonly':id==='nu'?'min="-0.999999" max="0.499999"':id==='force_N'?'min="0"':'min="0.000001"'
       return '<label>'+title+'<span class="box"><input id="'+id+'" type="number" step="any" required '+bounds+
         ' value="'+values[id]+'"><span>'+unit+'</span></span></label>'
     }).join('')+(note[group]?'<p class="hint">'+note[group]+'</p>':'')+
-    (group==='grid'?'<button type="button" id="generate" class="secondary">'+icon('mesh')+'Построить сетку</button>':'')+'</fieldset>').join('')+
+    (group==='grid'?'<button type="button" id="autoGrid" class="secondary">'+icon('spark')+'Автоподбор по качеству</button>'+
+      '<button type="button" id="generate" class="secondary">'+icon('mesh')+'По заданному шагу</button>'+
+      '<label class="switch">Карта качества<input type="checkbox" id="paintQuality" checked></label>'+
+      '<div id="qualityReport" hidden></div>':'')+'</fieldset>').join('')+
     '<fieldset data-group="support"><label>Левый торец<select id="support" '+(beam?'disabled':'')+'>'+
     (beam?'':'<option value="slide">Скользящая опора</option>')+
     '<option value="fixed">Жёсткая заделка</option></select></label><p class="hint" id="supportNote"></p></fieldset>'
   $('support').value=beam||c.clamp_left?'fixed':'slide'
-  $('generate').onclick=buildGrid
+  if(c.edges){
+    $('support').parentElement.innerHTML='Заделка<select id="fixed"></select>'
+    $('inputs').querySelector('[data-group="load"]').insertAdjacentHTML('afterbegin',
+      '<label>Кромка нагрузки<select id="loaded"></select></label><label>Направление<select id="direction">'+
+      ['x','-x','y','-y'].map(v=>'<option value="'+v+'">'+v.toUpperCase()+'</option>').join('')+'</select></label>')
+    $('direction').value=c.edges.direction
+    edgeSelectors(c,cad)
+    if(!cad)fetchJson('/cad/'+asset).then(data=>{
+      if(asset!==data.spec.geometry.asset)return
+      cad=data;edgeSelectors(c,data);render()
+    }).catch(e=>issue(e.message))
+  }
+  $('generate').onclick=()=>buildGrid(false)
+  $('autoGrid').onclick=()=>buildGrid(true)
+  $('paintQuality').oninput=e=>{e.stopPropagation();render()}
   tab='geometry';angled=false
   grid=null
+  for(const id of ['length_mm','height_mm','bulk_mm','hole_mm'])if($(id))compactValue($(id),values[id])
   edit()
 }
-const val=id=>$(id)?.valueAsNumber??null
+// Short display, exact STEP dimensions and Gmsh sizes until an actual edit.
+function compactValue(el,value){
+  el.value=Number(value.toPrecision(6))
+  el.dataset.exact=value
+  el.title=String(value)
+}
+const val=id=>$(id)?.dataset.exact!=null?Number($(id).dataset.exact):($(id)?.valueAsNumber??null)
 function current(){
-  return {name,...(name!=='beam'&&$('support').value==='fixed'?{clamp_left:true}:{}),material:{E_MPa:val('E_MPa'),nu:val('nu')},force_N:val('force_N'),thickness_mm:val('thickness_mm'),
-    mesh:{geometry:{length_mm:val('length_mm'),height_mm:val('height_mm'),diameter_mm:val('diameter_mm')},
+  return {name,...(asset?{clamp_left:true,edges:{fixed:$('fixed').value,loaded:$('loaded').value,direction:$('direction').value}}:name!=='beam'&&$('support').value==='fixed'?{clamp_left:true}:{}),material:{E_MPa:val('E_MPa'),nu:val('nu')},force_N:val('force_N'),thickness_mm:val('thickness_mm'),
+    mesh:{...(improveQuality?{improve_quality:true}:{}),geometry:{...(asset?{asset}:{}),length_mm:val('length_mm'),height_mm:val('height_mm'),diameter_mm:val('diameter_mm')},
     bulk_mm:val('bulk_mm'),hole_mm:val('hole_mm')}}
 }
 function issue(msg){
@@ -60,6 +93,7 @@ function issue(msg){
 }
 function validate(c){
   if(!$('form').checkValidity())return 'Проверьте заполнение полей и допустимые значения.'
+  if(c.edges&&c.edges.fixed===c.edges.loaded)return 'Для силы и заделки нужны разные кромки.'
   const g=c.mesh.geometry,d=g.diameter_mm,side=Math.min(g.length_mm,g.height_mm)
   if(d>=side)return 'Диаметр должен быть меньше длины и высоты пластины.'
   if(d&&c.mesh.hole_mm>Math.min(c.mesh.bulk_mm,(side-d)/4,Math.PI*d/16))
@@ -89,7 +123,9 @@ function checks(s){
   const labels={deflection_mm:'Прогиб, мм',top_midspan_MPa:'Сверху при L/2, МПа',bottom_midspan_MPa:'Снизу при L/2, МПа',
                 extension_mm:'Удлинение, мм',sigma_xx_MPa:'Среднее σₓₓ, МПа'}
   let html=''
-  if(s.hole){
+  if(s.case.edges){
+    html='<h2>Плоская деталь STEP</h2><p>Заделка на кромке №'+s.case.edges.fixed.slice(5)+', нагрузка на №'+s.case.edges.loaded.slice(5)+'.</p>'
+  }else if(s.hole){
     const m=s.hole
     html='<h2>Концентрация напряжений</h2>'+table(['Сечение','Номинал, МПа','Kₜ'],[
       ['Полное',num(m.nominal_gross_MPa),num(m.Kt_gross)],['Ослабленное',num(m.nominal_net_MPa),num(m.Kt_net)]])+
@@ -112,8 +148,8 @@ function checks(s){
 function render(reset=false){
   assistant?.context()
   const input=current(),invalid=validate(input),s=active?.summary, m=grid?.metrics
-  const result=tab==='view', verify=tab==='checks', fixed=$('support').value==='fixed'
-  $('supportNote').textContent=fixed?'На всём левом торце uₓ = uᵧ = 0.':'Слева uₓ = 0. В нижней левой точке также uᵧ = 0.'
+  const result=tab==='view', verify=tab==='checks', fixed=asset||$('support').value==='fixed'
+  $('supportNote').textContent=asset?'Зелёная кромка закреплена по X и Y. Проверьте выбор перед расчётом.':fixed?'На всём левом торце uₓ = uᵧ = 0.':'Слева uₓ = 0. В нижней левой точке также uᵧ = 0.'
   $('status').textContent=busy|| (s?'Расчёт выполнен':invalid?'Проверьте данные':'Готово к расчёту')
   $('status').classList.toggle('pending',!!busy||!!invalid)
   $('pending').hidden=!busy&&!invalid
@@ -140,6 +176,8 @@ function render(reset=false){
   $('submit').disabled=!!busy||!!invalid||$('form').inert
   $('submit').querySelector('span').textContent=busy||'Рассчитать'
   $('generate').disabled=!!busy||!!invalid
+  $('autoGrid').disabled=!!busy||!!invalid
+  qualityPanel(grid)
   $('projection').disabled=verify
   $('projection').setAttribute('aria-pressed',angled)
   $('timing').textContent=m?num(m.nodes,8)+' узлов   ·   '+num(m.triangles,8)+' эл.'+(s?'   ·   '+num(s.dof,8)+' DOF   ·   '+num(s.elapsed_s,3)+' с':''):''
@@ -147,6 +185,8 @@ function render(reset=false){
   $('title').textContent=result?$('field').selectedOptions[0].textContent:steps[tab][0]
   $('subtitle').textContent=result?'Статический анализ  /  '+($('field').value==='u'||$('field').value==='shape'?'мм':'МПа'):
     ({geometry:'Размеры в миллиметрах',material:'Изотропная упругость',grid:m?'Треугольные элементы · P2':'Задайте шаг и постройте сетку',support:fixed?'Жёсткая заделка':'Скользящая опора',load:'Распределённая сила'})[tab]||''
+  if(asset&&['geometry','load','support'].includes(tab))$('subtitle').textContent='STEP · Заделка №'+input.edges.fixed.slice(5)+' · Сила №'+input.edges.loaded.slice(5)+' по '+input.edges.direction.toUpperCase()
+  if(tab==='grid'&&grid?.quality)$('subtitle').textContent=(improveQuality?'Улучшение формы':'По заданному шагу')+' · '+(m.passed?'Все элементы в допуске':'Вне порогов · '+m.failed)
   $('legend').hidden=!result||!!invalid||!$('colorbar').checked
   $('metrics').hidden=!!invalid
   const g=input.mesh.geometry
@@ -163,9 +203,10 @@ function render(reset=false){
   }else if(tab==='material'){
     metrics([['material','Модуль Юнга',input.material.E_MPa,'МПа'],['props','Коэф. Пуассона',input.material.nu,''],['cube','Толщина',input.thickness_mm,'мм']])
   }else if(tab==='support'||tab==='load'){
-    metrics([['force','Полная сила',input.force_N,'Н'],['chart','По торцу',input.force_N/g.height_mm,'Н/мм'],['support','Длина торца',g.height_mm,'мм']])
+    const length=cad?.edges[input.edges?.loaded]?.length||g.height_mm
+    metrics([['force','Полная сила',input.force_N,'Н'],['chart','По торцу',input.force_N/length,'Н/мм'],['support','Длина торца',length,'мм']])
   }else metrics([['part','Длина',g.length_mm,'мм'],['move','Высота',g.height_mm,'мм'],['material','Толщина',input.thickness_mm,'мм']])
-  if(!verify&&!invalid)show({input,data:active,grid,field:$('field').value,mesh:$('mesh').checked,
+  if(!verify&&!invalid)show({input,data:active,grid,cad,paintQuality:$('paintQuality').checked,field:$('field').value,mesh:$('mesh').checked,
     preview:!result,tab,angled:angled&&!$('projection').disabled,extremes:$('extremes').checked,bar:!$('legend').hidden},reset)
 }
 let angled=false
@@ -178,17 +219,31 @@ async function fetchJson(url,options){
 }
 function lock(text=false){
   busy=text
-  for(const id of ['model','reset','inputs'])$(id).inert=!!busy
+  for(const id of ['model','reset','inputs','importStep'])$(id).inert=!!busy
   for(const el of [$('reset'),$('model')])el.disabled=!!busy||$('form').inert
   render(!text)
 }
-async function buildGrid(){
+function useGrid(data){
+  improveQuality=!!data.spec.improve_quality
+  compactValue($('bulk_mm'),data.spec.bulk_mm)
+  if($('hole_mm'))compactValue($('hole_mm'),data.spec.hole_mm)
+  if(JSON.stringify(current().mesh)!==grid?.key)edit()
+  grid={...data,key:JSON.stringify(current().mesh)}
+  tab='grid'
+  render()
+  $('qualityReport').scrollIntoView({block:'nearest'})
+}
+async function openGrid(c,id){
+  const data=await fetchJson('/grid/'+id)
+  load(c);useGrid(data)
+}
+async function buildGrid(auto=false){
   if(busy||validate(current()))return
   const mesh=current().mesh
   issue('');lock('Строим сетку…')
   try{
-    const data=await fetchJson('/mesh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(mesh)})
-    grid={...data,key:JSON.stringify(mesh)}
+    const data=await fetchJson(auto?'/mesh/quality':'/mesh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(auto?mesh.geometry:{...mesh,improve_quality:false})})
+    useGrid(data)
     return true
   }catch(e){issue(e.message);return false}
   finally{lock()}
@@ -198,6 +253,7 @@ function step(k){
   if($('single').hidden)studies.route('model')
   if(tab!==k)angled=k==='view'
   tab=k;render(true)
+  if(tab==='grid'&&grid)$('qualityReport').scrollIntoView({block:'nearest'})
   if(innerWidth<=760){
     if(k==='checks')document.body.classList.remove('drawer')
     else $('properties').scrollIntoView({block:'nearest'})
@@ -212,7 +268,7 @@ async function solve(saved){
     const data=await fetchJson('/run/'+id+'/view.json')
     if(saved)load(data.summary.case)
     active=data;run=id;tab='view';angled=true
-    grid={key:JSON.stringify(current().mesh),xy:data.xy,tri:data.tri,metrics:data.summary.mesh}
+    grid={key:JSON.stringify(current().mesh),xy:data.xy,tri:data.tri,metrics:data.summary.mesh,quality:data.quality,bad:data.bad}
     sessionStorage.setItem('latest',id)
     if(innerWidth<=760)document.body.classList.remove('drawer')
   }catch(e){
@@ -232,7 +288,27 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')document.body.classL
 $('projection').onclick=()=>{angled=!angled;render(true)}
 $('orbit').onclick=()=>{angled=true;render()}
 $('model').onchange=e=>{if($('single').hidden)studies.route('model');load(defaults[e.target.value])}
-$('inputs').oninput=edit
+$('inputs').oninput=e=>{
+  delete e.target.dataset.exact
+  e.target.removeAttribute('title')
+  if(['bulk_mm','hole_mm'].includes(e.target.id))improveQuality=false
+  edit()
+}
+$('importStep').onclick=()=>{if(!busy&&!$('form').inert)$('cadFile').click()}
+$('cadFile').onchange=async e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  if(!file||busy||$('form').inert)return
+  if(!file.size||file.size>5000000){issue('Выберите STEP до 5 МБ.');return}
+  issue('');lock('Импорт STEP…')
+  try{
+    const data=await fetchJson('/cad',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
+    cad=data
+    load(stepCase(data,defaults.plate))
+    useGrid(data)
+  }catch(e){issue(e.message)}
+  finally{lock()}
+}
 $('reset').onclick=()=>{studies.route('model');load(defaults[name]);if(innerWidth<=760)document.body.classList.add('drawer')}
 $('form').onsubmit=e=>{e.preventDefault();if(!$('single').hidden&&!$('form').inert)solve()}
 $('resultProps').onchange=()=>render()
@@ -249,7 +325,7 @@ try{
   studies=setupStudies({current,validate,load,solve,fetchJson,busy:()=>busy})
   if(!sessionStorage.getItem('study'))await solve(latest)
   await studies.resume()
-  assistant=setupAssistant({current,validate,fetchJson,load,solve,studies,
+  assistant=setupAssistant({current,validate,fetchJson,load,solve,studies,openGrid,
     run:()=>run,busy:()=>busy})
   assistant.context()
 }catch(e){issue(e.message)}

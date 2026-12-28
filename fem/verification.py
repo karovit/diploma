@@ -25,7 +25,7 @@ def summarize(s):
                   max_vertex_mises_MPa=float(s.fields["mises"].max()),
                   reaction=dict(Fx_N=float(rx), Fy_N=float(ry), M_origin_Nmm=float(moment)),
                   imbalance=s.balance)
-    if case.name == "plate" and case.clamp_left:
+    if case.edges or (case.name == "plate" and case.clamp_left):
         # Free lateral contraction is prevented. The uniaxial reference no longer applies.
         result["checks"] = {}
     elif case.name == "plate":

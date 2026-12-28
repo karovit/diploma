@@ -4,6 +4,7 @@ import re
 from typing import Protocol
 
 from fem.materials import Case, examples
+from fem.meshing import quality_spec
 from fem.studies import Refinement, Sweep
 from .schemas import Action, Clarify, Experiment
 
@@ -44,6 +45,11 @@ def convert(key, value, unit):
         raise Clarify("Укажите значение вместе с подходящей единицей, например «сила 5 кН» "
                       "или «толщина 3 мм». Коэффициент Пуассона задаётся без единицы.")
     return float(value)*factors[unit]
+
+
+def quality_case(case, density="standard"):
+    spec = quality_spec(case.mesh.geometry, density)
+    return case.model_copy(update={"mesh": spec})
 
 
 def apply(case, updates):
@@ -125,6 +131,13 @@ class LocalPlanner:
         }.items():
             if re.fullmatch(pattern, text):
                 return Action(tool=tool, case=case)
+        mesh = re.fullmatch(
+            r"(?:(?:подбери|сделай|построй|создай|сгенерируй|улучши|оптимизируй|перестрой) )?"
+            r"(?:(качественную|хорошую|оптимальную|мелкую|крупную|густую|адаптивную) )?"
+            r"сетк[ау](?: с хорошими метриками качества| высокого качества| с контролем качества)?", text)
+        if mesh:
+            density = {"мелкую": "fine", "густую": "fine", "крупную": "coarse"}.get(mesh[1], "standard")
+            return Action(tool="build_quality_mesh", case=quality_case(case, density))
         convergence = re.fullmatch(
             rf"(?:проверь |проверить |исследуй )?сходимость(?: (?:с допуском |с точностью |до )?({NUMBER})\s*%)?", text)
         if convergence:

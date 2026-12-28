@@ -10,6 +10,7 @@ import numpy as np
 from .analyze import write_table
 from .materials import Case
 from .solver import solve_case
+from .quality import quality_map
 from .verification import summarize
 from .visualization import report
 
@@ -31,7 +32,7 @@ def calculate(case: Case, out: Path, progress=None):
     write_table({case.name: result}, out/"checks.csv")
     (out/"summary.json").write_text(json.dumps(result, indent=2, allow_nan=False))
     # Flat arrays preserve the three independent stress samples on every element.
-    data = dict(summary=result, xy=s.xy.T.ravel().tolist(),
+    data = dict(summary=result, xy=s.xy.T.ravel().tolist(), **quality_map(s.mesh),
                 tri=s.mesh.t.T.ravel().tolist(), fine=fine.t.T.ravel().tolist(),
                 uv=s.displacement.T.ravel().tolist(),
                 values={k: v.ravel().tolist() for k, v in s.fields.items()
