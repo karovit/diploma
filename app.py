@@ -12,6 +12,7 @@ import threading
 from time import monotonic
 import uuid
 import webbrowser
+from urllib.parse import unquote
 
 from pydantic import ValidationError
 
@@ -20,7 +21,7 @@ from agent.memory import Memory
 from agent.connections import public_config, save_profile
 from agent.schemas import Message
 from agent.tools import Tools
-from fem.materials import Case, examples
+from fem.materials import Case
 from fem import studies, cad
 from fem.meshing import MeshSpec, quality_spec
 from fem.geometry import Geometry
@@ -65,7 +66,7 @@ def agent_grid(spec):
     return key, data["metrics"]
 
 
-def import_step(payload):
+def import_step(payload, filename=""):
     if not payload.lstrip().startswith(b"ISO-10303-21;"):
         raise ValueError("Выберите файл STEP или STP с одной плоской гранью.")
     if not LOCK.acquire(blocking=False):
@@ -80,7 +81,10 @@ def import_step(payload):
         if result.returncode:
             error = folder/"error.txt"
             raise ValueError(error.read_text() if error.exists() else "Не удалось обработать STEP.")
-        return json.loads((folder/"preview.json").read_bytes())
+        data = json.loads((folder/"preview.json").read_bytes())
+        data["filename"] = Path(filename).name[:255] or "Деталь STEP"
+        (folder/"preview.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+        return data
     except subprocess.TimeoutExpired:
         raise ValueError("Превышено время импорта STEP.") from None
     finally:
@@ -226,8 +230,6 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(public_config())
             except ValueError as exc:
                 return self.reply({"error": str(exc)}, 422)
-        if route == "/examples":
-            return self.reply({k: v.model_dump() for k, v in examples(ROOT/"examples").items()})
         if route == "/history":
             return self.reply(history())
         download = None
@@ -274,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(413)
             payload = self.rfile.read(length)
             if uploading:
-                return self.reply(import_step(payload))
+                return self.reply(import_step(payload, unquote(self.headers.get("X-Geometry-Name", ""))))
             if self.path == "/settings/key":
                 if not self.headers.get("Origin") or self.headers.get("X-Diploma") != "settings":
                     return self.send_error(403)

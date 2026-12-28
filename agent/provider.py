@@ -29,7 +29,7 @@ LENGTH = {"мм": 1, "см": 10, "м": 1000, "mm": 1, "cm": 10, "m": 1000}
 FORCE = {"н": 1, "кн": 1000, "n": 1, "kn": 1000}
 MODULUS = {"мпа": 1, "гпа": 1000, "mpa": 1, "gpa": 1000}
 GUIDE = ("Не удалось однозначно разобрать команду. Напишите, например, "
-         "«Диаметр 60 мм», «Удвой толщину» или «Сила от 2 до 8 кН с шагом 2 кН». "
+         "«Сила 500 Н», «Удвой толщину» или «Сила от 2 до 8 кН с шагом 2 кН». "
          "Для списка команд напишите «Помощь».")
 
 
@@ -53,6 +53,8 @@ def quality_case(case, density="standard"):
 
 
 def apply(case, updates):
+    if case.edges and {"length_mm", "height_mm", "diameter_mm"} & updates.keys():
+        raise Clarify("Геометрия задана файлом STEP. Для изменения контура выберите другой файл.")
     data = case.model_dump()
     for key, value in updates.items():
         if key == "diameter_mm" and case.name != "plate_hole":
@@ -82,7 +84,7 @@ def series(text, case, previous):
     label, a, ua, b, ub, step, us = match.groups()
     key = key_of(label) if label else previous
     if not key:
-        raise Clarify("Какой параметр менять? Например, «Диаметр от 20 до 60 мм с шагом 10 мм».")
+        raise Clarify("Какой параметр менять? Например, «Сила от 2 до 8 кН с шагом 2 кН».")
     common = ub or ua or us
     plan = Sweep(kind="sweep", case=case, parameter=key,
                  start=convert(key, a, ua or common), stop=convert(key, b, ub or common),
@@ -159,6 +161,8 @@ class LocalPlanner:
                           r"пластин[ау] с отверстием|(?:сплошную |прямоугольную |сплошная )?пластин[уа])\b", text)
         template = False
         if target:
+            if case.edges:
+                raise Clarify("Я работаю с открытой деталью. Для другой геометрии нажмите «Заменить файл».")
             model = "beam" if "балк" in target[0] else "plate_hole" if "отверсти" in text else "plate"
             if model != case.name or "алюминиев" in target[0]:
                 case = examples()[model]

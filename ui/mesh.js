@@ -22,11 +22,12 @@ export function qualityPanel(grid){
     (m.passed?'':'<p class="hint">Проверьте красные элементы. Уменьшите шаг или уточните контур около острых углов.</p>')
 }
 
-export function stepCase(data,base){
+export function stepCase(data){
   const ids=Object.keys(data.edges).sort((a,b)=>Number(data.edges[a].curved)-Number(data.edges[b].curved))
   const straight=ids.filter(id=>!data.edges[id].curved)
   const sides=(straight.length>=2?straight:ids).sort((a,b)=>data.edges[a].x-data.edges[b].x)
-  return {...base,name:'cad',mesh:data.spec,clamp_left:true,edges:{fixed:sides[0],loaded:sides.at(-1),direction:'x'}}
+  return {name:'cad',mesh:data.spec,material:{E_MPa:70000,nu:.33},thickness_mm:1,force_N:0,
+    clamp_left:true,edges:{fixed:sides[0],loaded:sides.at(-1),direction:'x'}}
 }
 
 export function edgeSelectors(c,data){

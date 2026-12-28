@@ -3,9 +3,8 @@ import {num} from './plot.js'
 
 const $=id=>document.getElementById(id)
 const uuid=()=>crypto.randomUUID().replaceAll('-','')
-const names={cad:'Деталь STEP',beam:'Балка',plate:'Пластина',plate_hole:'Пластина с отверстием'}
-const cloudWelcome='Опишите задачу своими словами или выберите пример. Параметры возьму из открытой модели.'
-const welcome='Выберите пример или введите команду для текущей модели. Локальный режим работает по шаблонам.'
+const cloudWelcome='Опишите задачу для открытой детали. Параметры возьму из формы.'
+const welcome='Здесь можно построить сетку, изменить параметры или запустить расчёт загруженной детали.'
 function element(type,text,css=''){
   const el=document.createElement(type)
   el.textContent=text
@@ -20,7 +19,7 @@ function button(text,click){
 }
 export function setupAssistant({current,validate,fetchJson,load,solve,studies,run,busy,openGrid}){
   const panel=$('assistant'), log=$('transcript'), prompt=$('prompt')
-  let id=localStorage.getItem('kontur-chat')||uuid(),timer,working=false,lastPaint=''
+  let id,storageKey,timer,working=false,lastPaint=''
   const provider=$('provider')
   let turnsShown=[]
   const cloud=()=>provider.value==='api'
@@ -49,7 +48,7 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
   }
   $('recheck').onclick=()=>$('settingsBtn').click()
   document.addEventListener('keySaved',()=>{if(cloud())checkKey()})
-  const storage=()=>localStorage.setItem('kontur-chat',id)
+  const storage=()=>localStorage.setItem(storageKey,id)
   const post=(url,body)=>fetchJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
   function error(msg=''){
     $('chatError').textContent=msg
@@ -71,8 +70,17 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     if(open){log.scrollTop=log.scrollHeight;prompt.focus({preventScroll:true})}
   }
   function context(){
-    const c=current(),g=c.mesh.geometry
-    $('context').textContent=names[c.name]+' · '+num(g.length_mm)+' × '+num(g.height_mm)+' × '+num(c.thickness_mm)+' мм · '+num(c.force_N)+' Н'
+    const c=current()
+    if(!c?.edges)return
+    const g=c.mesh.geometry
+    const key='diploma-chat-'+g.asset
+    if(storageKey!==key){
+      clearTimeout(timer)
+      storageKey=key
+      id=localStorage.getItem(key)||uuid()
+      storage();lastPaint='';prompt.value='';expanded.clear();error();paint([]);refresh()
+    }
+    $('context').textContent=$('fileName').textContent+' · '+num(g.length_mm)+' × '+num(g.height_mm)+' × '+num(c.thickness_mm)+' мм · '+num(c.force_N)+' Н'
   }
   function suggest(text){
     prompt.value=text
@@ -165,8 +173,8 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
       const intro=element('div','','intro')
       intro.innerHTML='<span class="agentMark">'+icon('spark')+'</span><h3>Что рассчитаем?</h3>'
       intro.append(element('p',cloud()?cloudWelcome:welcome))
-      for(const [symbol,label,cmd] of [['cube','Рассчитать балку','Рассчитай балку 500×25×5 мм сила 10 Н'],
-        ['material','Сравнить толщины','Удвой толщину и сравни'],['chart','Исследовать нагрузку','Сила от 2 до 8 кН с шагом 2 кН']]){
+      for(const [symbol,label,cmd] of [['cube','Показать параметры','Покажи параметры'],
+        ['mesh','Проверить качество сетки','Построй качественную сетку'],['chart','Исследовать нагрузку','Сила от 2 до 8 кН с шагом 2 кН']]){
         const b=button(label,()=>suggest(cmd))
         b.insertAdjacentHTML('afterbegin',icon(symbol))
         b.insertAdjacentHTML('beforeend',icon('corner'))
@@ -247,7 +255,6 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     b.insertAdjacentHTML('afterbegin',icon(image))
     $('quick').append(b)
   }
-  $('agentBtn').disabled=false
   $('agentBtn').onclick=()=>toggle(panel.hidden)
   $('closeChat').onclick=()=>toggle(false)
   $('newChat').onclick=()=>{id=uuid();storage();lastPaint='';prompt.value='';error();paint([])}
@@ -257,7 +264,5 @@ export function setupAssistant({current,validate,fetchJson,load,solve,studies,ru
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();send(prompt.value.trim())}
   }
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden)toggle(false)})
-  storage()
-  refresh()
   return {context}
 }

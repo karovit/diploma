@@ -11,7 +11,7 @@ NAMES = {"cad": "Деталь STEP", "plate": "Сплошная пластина
          "plate_hole": "Пластина с отверстием"}
 HELP = """Команды для открытой модели
 • Покажи параметры
-• Подготовь балку 500×25×5 мм сила 10 Н
+• Покажи схему
 • Рассчитай
 • Толщина 4 мм
 • Удвой силу и сравни
@@ -21,7 +21,7 @@ HELP = """Команды для открытой модели
 • Покажи результат
 • Покажи историю
 • Сравни последние два расчёта
-При смене модели недостающие значения берутся из учебного примера. Размеры задавайте в мм, см или м, силу в Н или кН, модуль Юнга в МПа или ГПа."""
+Для замены геометрии выберите другой STEP. Толщину задавайте в мм, см или м, силу в Н или кН, модуль Юнга в МПа или ГПа."""
 
 
 def fmt(x):
@@ -59,6 +59,8 @@ def summary_text(s):
 
 
 def compare(a, b):
+    if a["case"]["mesh"]["geometry"].get("asset") != b["case"]["mesh"]["geometry"].get("asset"):
+        raise Clarify("Сравнивайте расчёты одной загруженной детали.")
     if a["case"]["name"] != b["case"]["name"]:
         raise Clarify("Выберите два расчёта одного типа в разделе «История».")
     lines = ["Предыдущий → текущий"]
@@ -79,6 +81,12 @@ class Tools:
     study: Callable
     history: Callable
     grid: Callable | None = None
+
+    def recent_runs(self, case):
+        runs = self.history()["runs"]
+        if case.edges:
+            return [r for r in runs if r["case"]["mesh"]["geometry"].get("asset") == case.mesh.geometry.asset]
+        return runs
 
     def result(self, key):
         if not key or not (self.runs/key/"view.json").is_file():
@@ -106,7 +114,7 @@ class Tools:
             turn["preview"] = c.model_dump()
             return describe(c)+"\nСхема готова. Для запуска напишите «Рассчитай»."
         if tool == "get_history":
-            runs = self.history()["runs"][:5]
+            runs = self.recent_runs(c)[:5]
             turn["links"] = [{"id": r["id"], "title": NAMES[r["case"]["name"]]+" · "+
                               r["id"][:6]+" · "+fmt(r["mises"])+" МПа"} for r in runs]
             return "Недавние расчёты. Указан пик по Мизесу." if runs else "Расчётов пока нет."
@@ -120,7 +128,7 @@ class Tools:
             keys = list(dict.fromkeys([request.run] + state.get("recent", [])))
             keys = [k for k in keys if k]
             if "последние два" in request.text.lower():
-                keys = [r["id"] for r in self.history()["runs"][:2]]
+                keys = [r["id"] for r in self.recent_runs(c)[:2]]
             if len(keys) < 2:
                 raise Clarify("Нужны два запуска. Например, напишите «Удвой толщину и сравни».")
             a, b = keys[1], keys[0]
@@ -128,6 +136,8 @@ class Tools:
             return compare(self.result(a), self.result(b))
         if tool != "solve_case":
             raise Clarify("Инструмент недоступен.")
+        if c.edges and not c.force_N:
+            raise Clarify("Для расчёта укажите нагрузку. Например, «Сила 100 Н».")
         previous = request.run or next(iter(state.get("recent", [])), None)
         before = self.result(previous) if action.compare else None
         if before and before["case"]["name"] != c.name:

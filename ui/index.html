@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="/studies.css"><link rel="stylesheet" href="/agent.css"><link rel="stylesheet" href="/style.css">
 <script type="module" src="/main.js"></script>
 </head>
-<body data-page="model">
+<body data-page="model" class="empty">
 <header>
   <div class="brand"><svg width="32" height="33" viewBox="0 0 32 33" aria-hidden="true">
     <path fill="#ffab35" d="M15.9 1 31 28H20L10.5 10.7Z"/>
@@ -15,7 +15,7 @@
   </svg>Диплом</div>
   <nav id="pages" aria-label="Разделы">
     <button data-page="model" aria-pressed="true"><i data-icon="cube"></i>Модель</button>
-    <button data-page="studies"><i data-icon="flask"></i>Эксперименты</button>
+    <button id="studyTab" data-page="studies" disabled><i data-icon="flask"></i>Эксперименты</button>
     <button data-page="history"><i data-icon="clock"></i>История</button>
   </nav>
   <button id="settingsBtn" class="iconBtn" title="Настройки" aria-label="Настройки"><i data-icon="gear"></i></button>
@@ -43,22 +43,24 @@
 <div id="savedMessage" role="status" hidden>Настройки сохранены</div>
 <div id="ribbon">
   <button class="iconBtn" id="treeBtn" aria-label="Дерево проекта" title="Дерево проекта"><i data-icon="panel"></i></button>
-  <div class="modelPick"><i data-icon="part"></i>
-    <select id="model" aria-label="Расчётная модель" form="form">
-      <option value="plate_hole">Пластина с отверстием</option>
-      <option value="plate">Сплошная пластина</option>
-      <option value="beam">Консольная балка</option>
-      <option value="cad" hidden>Деталь STEP</option>
-    </select><i data-icon="down"></i>
-  </div>
-  <button type="button" class="text" id="importStep" title="Одна плоская грань STEP в плоскости XY, до 5 МБ"><i data-icon="part"></i>STEP ↑</button>
-  <input type="file" id="cadFile" accept=".step,.stp" hidden>
+  <div class="modelPick"><i data-icon="part"></i><span id="fileName"></span></div>
+  <button type="button" class="text" id="importStep" title="Выбрать другую геометрию" aria-label="Выбрать другую геометрию"><i data-icon="upload"></i><span>Заменить файл</span></button>
   <span class="analysisType">Линейная статика</span>
   <button type="button" class="reset" id="reset" form="form" title="Вернуть исходные параметры"><i data-icon="reset"></i><span>Сбросить</span></button>
   <details id="export"><summary aria-label="Экспорт"><i data-icon="download"></i><span>Экспорт</span><i data-icon="down"></i></summary><div id="downloads"></div></details>
   <button class="primary" id="submit" form="form" aria-label="Рассчитать"><i data-icon="play"></i><span>Рассчитать</span></button>
 </div>
+<input type="file" id="cadFile" accept=".step,.stp" hidden>
 <main>
+<section id="geometryPicker" aria-labelledby="startTitle">
+  <div id="dropZone">
+    <div class="fileSymbol"><i data-icon="upload"></i></div>
+    <h1 id="startTitle">Выберите геометрию</h1>
+    <p id="dropHint" role="status">Перетащите сюда файл STEP или откройте его с компьютера.</p>
+    <button type="button" class="primary" id="chooseFile"><i data-icon="folder"></i>Выбрать файл</button>
+    <small>Одна плоская грань, параллельная XY · .step или .stp · до 5 МБ</small>
+  </div>
+</section>
 <aside id="sidebar">
   <form id="form" novalidate>
     <div class="sectionHead"><h2>Дерево проекта</h2><button class="iconBtn" type="button" id="fold" title="Свернуть все группы" aria-label="Свернуть все группы"><i data-icon="fold"></i></button></div>
@@ -144,6 +146,7 @@
 <section id="archive" class="workspace" hidden>
   <div class="row head"><h1>История</h1><button class="text" id="refresh">Обновить</button></div>
   <div id="archiveTabs" class="tabs row"><button data-list="runs" aria-pressed="true">Расчёты</button><button data-list="studies">Эксперименты</button></div>
+  <label id="legacyLabel" hidden><input type="checkbox" id="legacy"> Показать также расчёты без STEP</label>
   <p id="archiveMessage" role="status"></p>
   <div id="comparison" class="panel scroll" hidden></div>
   <div id="archiveList" class="panel scroll"></div>

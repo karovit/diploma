@@ -96,7 +96,8 @@ def test_remote_mesh_only(monkeypatch):
         planner.plan("Построй качественную сетку", case)
 
 
-def test_step_quality_and_reactions(tmp_path, monkeypatch):
+@pytest.fixture
+def imported_case(tmp_path, monkeypatch):
     # Exercise the CAD importer without relying on a user's files or the network.
     monkeypatch.setattr(cad, "ROOT", tmp_path)
     key = "e"*32
@@ -120,9 +121,14 @@ def test_step_quality_and_reactions(tmp_path, monkeypatch):
     edges = data["edges"]
     ordered = sorted(edges, key=lambda k:edges[k]["x"])
     left, right = ordered[0], ordered[-1]
-    base = examples()["plate"].model_dump()
-    case = Case.model_validate(base | dict(name="cad", mesh=data["spec"], clamp_left=True,
-                               edges=dict(fixed=left, loaded=right, direction="-y")))
+    return Case(name="cad", mesh=data["spec"], clamp_left=True,
+                material=dict(E_MPa=70000, nu=.33), thickness_mm=1, force_N=100,
+                edges=dict(fixed=left, loaded=right, direction="-y")), data
+
+
+def test_step_quality_and_reactions(imported_case):
+    case, data = imported_case
+    left = case.edges.fixed
     summary = summarize(solve_case(case))
     assert summary["mesh"] == data["metrics"]
     assert summary["reaction"]["Fy_N"] == pytest.approx(case.force_N)
@@ -130,3 +136,36 @@ def test_step_quality_and_reactions(tmp_path, monkeypatch):
     assert summary["mean_end_along_force_mm"] > 0
     with pytest.raises(ValueError):
         Case.model_validate(case.model_dump() | dict(edges=dict(fixed=left, loaded=left, direction="x")))
+
+
+def test_step_planners_keep_imported_geometry(imported_case, monkeypatch):
+    case, _ = imported_case
+    local = LocalPlanner()
+    assert local.plan("Покажи схему", case).case == case
+    unloaded = case.model_copy(update={"force_N": 0.})
+    assert local.plan("Сила 100 Н", unloaded).case == case
+    with pytest.raises(Clarify, match="нагрузку"):
+        Tools(None, None, None, None).single(local.plan("Рассчитай", unloaded), None, {}, {}, None)
+    with pytest.raises(Clarify, match="Заменить файл"):
+        local.plan("Подготовь балку", case)
+    with pytest.raises(Clarify, match="STEP"):
+        local.plan("Длина 200 мм", case)
+
+    changes = {"force_N": 200}
+
+    def fake(body, profile):
+        fields = {t["function"]["name"]: t["function"]["parameters"]["properties"]
+                  for t in body["tools"]}
+        for tool in ("preview_case", "solve_case"):
+            assert {"model", "length_mm", "height_mm", "diameter_mm"}.isdisjoint(fields[tool])
+        assert "length_mm" not in fields["run_sweep"]["parameter"]["enum"]
+        call = dict(type="function", function={"name": "preview_case", "arguments": json.dumps(changes)})
+        return {"choices": [{"message": {"tool_calls": [call]}}]}
+
+    monkeypatch.setattr(remote, "request_plan", fake)
+    planner = remote.RemotePlanner()
+    result = planner.plan("Подготовь модель с силой 200 Н", case).case
+    assert result.mesh == case.mesh and result.force_N == 200
+    changes["model"] = "beam"
+    with pytest.raises(Clarify, match="STEP"):
+        planner.plan("Смени деталь", case)

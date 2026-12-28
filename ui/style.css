@@ -44,8 +44,6 @@ header{flex:0 0 var(--top);background:#172132;color:#edf1f7;padding:0 22px;gap:1
 header button:not(:disabled):hover,#agentBtn:hover,#agentBtn[aria-expanded=true]{background:#ffffff22;border-color:#748098}
 #ribbon{padding:0 22px 0 15px;flex:0 0 var(--ribbon);background:white;border-bottom:1px solid var(--line);gap:12px;z-index:5}
 .modelPick{position:relative;color:#43536b}
-.modelPick select{font-weight:600;font-size:15px;letter-spacing:-.18px;appearance:none;background:none;border:none;padding:0 25px 0 0;width:auto}
-.modelPick .ico:last-child{position:absolute;right:3px;width:15px;pointer-events:none}
 .analysisType{font-size:13px;color:var(--muted);padding:2px 0 2px 16px;border-left:1px solid var(--line)}
 #reset{margin-left:auto}
 #reset,#export summary{color:#445266;font-size:13px;padding:9px 10px;border-radius:6px}
@@ -198,7 +196,6 @@ body.wide #metrics{display:none}
   #pages button{flex:1;justify-content:center}
   #ribbon{padding:0 8px;gap:4px}
   .modelPick{min-width:0}
-  .modelPick select{font-size:13px}
   .modelPick>.ico:first-child,#reset span,#export span,#export svg:last-child,.units{display:none}
   #reset,#export summary,#submit{padding:8px}
   #submit span{font-size:12px}
@@ -225,7 +222,7 @@ body.wide #metrics{display:none}
   .ticks span:before,.ticks span:nth-child(even){display:none}
   #verification,.workspace{padding:15px}
 }
-@media(max-width:435px){#submit span{display:none}#submit{padding:8px 12px}#ribbon{gap:0}#reset,#export summary{padding-inline:6px}.modelPick select{font-size:12px}}
+@media(max-width:435px){#submit span{display:none}#submit{padding:8px 12px}#ribbon{gap:0}#reset,#export summary{padding-inline:6px}}
 
 @media(min-width:761px) and (max-height:760px){
   :root{--top:49px;--ribbon:49px;--foot:26px}
@@ -273,9 +270,35 @@ body:not([data-page=model]) #error{display:none}
 #importStep{white-space:nowrap;padding:6px}
 #inputs [data-group="grid"]{gap:9px}
 #inputs [data-group="grid"] .switch{height:27px}
-@media(max-width:620px){#importStep .ico{display:none}#importStep{padding:2px;font-size:11px}.modelPick{min-width:0}.modelPick select{max-width:100%}#qualityKey{font-size:10px;bottom:48px}}
+@media(max-width:620px){#importStep .ico{display:none}#importStep{padding:2px;font-size:11px}.modelPick{min-width:0}#qualityKey{font-size:10px;bottom:48px}}
 @media(min-width:761px) and (max-height:930px){
   #form:has([data-step="grid"][aria-current="step"]) #tree :is(summary,button){height:25px}
   #form:has([data-step="grid"][aria-current="step"]) #tree details+details{margin-top:4px}
   #qualityReport>div{min-height:20px}
 }
+
+/* Geometry picker */
+body.empty[data-page=model] :is(#ribbon,#sidebar,#single),body:not(.empty) #geometryPicker{display:none}
+#geometryPicker{grid-column:1/-1;display:grid;place-items:center;overflow:auto;padding:28px 16px;
+  background:radial-gradient(#94acc346 .8px,transparent .95px) 0 0 / 22px 22px,radial-gradient(ellipse at center,#fff,#eef3f9)}
+#dropZone{width:min(580px,100%);display:grid;justify-items:center;text-align:center;gap:12px;
+  padding:clamp(28px,7vh,62px) clamp(18px,4vw,44px);border-radius:20px;background:#ffffffed;
+  border:1.5px dashed #9db1ca;box-shadow:0 14px 50px #1730520a;transition:background .15s,border-color .15s}
+#dropZone.dragging{background:#edf5ff;border-color:#235fab}
+#dropZone>*:not(button){pointer-events:none}
+.fileSymbol{display:grid;place-items:center;width:62px;height:62px;border-radius:17px;background:#eef4fc;color:#235fab;margin-bottom:9px}
+.fileSymbol .ico{width:31px;height:31px;stroke-width:1.65}
+#dropZone h1{font-size:clamp(21px,3vw,28px);letter-spacing:-.7px;color:#172941}
+#dropZone p{color:var(--muted);line-height:1.5}
+#chooseFile{height:43px;margin:12px 0 6px;padding:0 22px;font-size:14px}
+#dropZone small{color:#65768d;line-height:1.65;font-size:12px;text-wrap:balance}
+body.empty #status{color:var(--muted)}
+body.empty #note{display:none}
+#fileName{font-weight:600;max-width:27vw;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.modelPick{min-width:0}
+#importStep .ico{display:block}
+#legacyLabel{display:inline-flex;align-items:center;gap:7px;margin:5px 0}
+#legacy{width:15px;height:15px;margin:0;accent-color:var(--accent)}
+header button:disabled{opacity:.5}
+@media(max-width:900px){#importStep span{display:none}#fileName{max-width:30vw}}
+@media(max-width:480px){#ribbon{gap:2px}#fileName{font-size:12px}#dropZone p{font-size:13px}}

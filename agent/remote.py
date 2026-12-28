@@ -72,14 +72,30 @@ FUNCTIONS = {
     "check_convergence": (Convergence, "Сходимость текущей формы, tolerance в процентах"),
     "clarify": (Question, "Неоднозначность, пропущены единицы или задача не поддерживается"),
 }
-TOOLS = [{"type": "function", "function": {
-    "name": name, "description": description, "parameters": schema.model_json_schema()
-}} for name, (schema, description) in FUNCTIONS.items()]
+
+
+def tool_definitions(imported):
+    tools = []
+    for name, (schema, description) in FUNCTIONS.items():
+        params = schema.model_json_schema()
+        if imported:
+            fields = params["properties"]
+            for key in ("model", "length_mm", "height_mm", "diameter_mm"):
+                fields.pop(key, None)
+            if name == "run_sweep":
+                fields["parameter"]["enum"] = ["thickness_mm", "force_N", "E_MPa", "nu"]
+        tools.append({"type": "function", "function": {
+            "name": name, "description": description, "parameters": params}})
+    return tools
+
+
+TOOLS = tool_definitions(False)
+CAD_TOOLS = tool_definitions(True)
 
 PROMPT = """Ты выбираешь одну функцию для учебного МКЭ. Вызови ровно одну функцию.
 Не пиши ответ, код или результаты. Работай с текущей формой. Передавай только явно
-изменённые поля. При смене типа model берётся учебный пример. plate — сплошная
-пластина, plate_hole — одно центральное отверстие, beam — консольная балка.
+изменённые поля. Сохраняй геометрию текущей детали. Если запрошена другая
+геометрия, вызови clarify с причиной unsupported.
 Размеры L × H × t переводи в мм, силу в Н, модуль Юнга в МПа, nu безразмерный.
 Относительные изменения переводи в абсолютные значения по текущей форме.
 При просьбе показать или подготовить схему без расчёта выбери preview_case.
@@ -109,7 +125,7 @@ def decode(response, case):
         raise Clarify({
             "units": "Укажите единицы размеров, нагрузки или модуля Юнга.",
             "ambiguous": "Уточните задачу. Задайте одну операцию и нужные параметры.",
-            "unsupported": "Доступны плоская деталь STEP, две пластины и консольная балка. Напишите «Помощь».",
+            "unsupported": "Я работаю с открытой деталью. Для изменения геометрии выберите другой STEP.",
         }[args.reason])
     if name == "build_quality_mesh":
         return Action(tool=name, case=quality_case(case, args.density))
@@ -118,6 +134,8 @@ def decode(response, case):
     if name == "check_convergence":
         return Experiment(tool=name, plan=Refinement(kind="refine", case=case, **args.model_dump()))
     if isinstance(args, Changes):
+        if case.edges and args.model:
+            raise Clarify("Геометрия задана файлом STEP. Для замены выберите другой файл.")
         updates = args.model_dump(exclude_none=True, exclude={"model", "compare"})
         template = bool(args.model and args.model != case.name)
         base = examples()[args.model] if template else case
@@ -188,7 +206,9 @@ class RemotePlanner:
         context["case"]["mesh"]["geometry"].pop("asset", None)
         grid_only = (re.search(r"сетк[ау]\b|сеточн|\bmesh\b", text, re.I)
                      and not re.search(r"сходим|рассчитай|реши\b|выполни расч[её]т|converg|\bsolve\b", text, re.I))
-        tools = [t for t in TOOLS if t["function"]["name"] in ("build_quality_mesh", "clarify")] if grid_only else TOOLS
+        tools = CAD_TOOLS if case.edges else TOOLS
+        if grid_only:
+            tools = [t for t in tools if t["function"]["name"] in ("build_quality_mesh", "clarify")]
         response = request_plan({
             "tools": tools, "tool_choice": "auto", "max_tokens": 1500,
             "messages": [{"role": "system", "content": PROMPT},

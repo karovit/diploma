@@ -52,7 +52,7 @@ function chart(rows,metric){
 }
 export function setupStudies({current,validate,load,solve,fetchJson,busy}){
   let page='model',mode='sweep',model,study=null,syncing=false,poll=0,waiting=false
-  let baseChanged=false,archive, list='runs',chosen=new Set()
+  let baseChanged=false,archive, list='runs',chosen=new Set(),asset
   const running=()=>waiting||study?.status==='running'
   const post=(url,data)=>fetchJson(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
   function message(text=''){
@@ -60,6 +60,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
     $('studyError').textContent=text
   }
   function route(to){
+    if(to==='studies'&&!current())return
     if(to==='studies'&&study&&baseChanged){
       baseChanged=false
       syncing=true
@@ -87,7 +88,9 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
   }
   function configure(saved){
     const c=current()
+    if(!c)return
     model=c.name
+    asset=c.mesh.geometry.asset
     $('baseModel').textContent=names[model]
     pressed('modes','mode',mode)
     const hole=model==='plate_hole'
@@ -155,7 +158,8 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
   $('controls').oninput=()=>{clear();hint()}
   function changed(){
     if(syncing||running())return
-    const reset=model!==current().name
+    const c=current()
+    const reset=model!==c.name||asset!==c.mesh.geometry.asset
     clear()
     if(reset||mode==='refine')configure()
     else hint()
@@ -295,7 +299,10 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
   }
   function archiveTable(){
     pressed('archiveTabs','list',list)
-    const runs=list==='runs',items=archive[list]
+    const runs=list==='runs'
+    const hasFile=item=>!!(runs?item.case:item.plan.case).mesh.geometry.asset
+    $('legacyLabel').hidden=!archive[list].some(item=>!hasFile(item))
+    const items=archive[list].filter(item=>$('legacy').checked||hasFile(item))
     $('archiveMessage').textContent=runs?'Выберите два расчёта для сравнения. Выбрано '+chosen.size+' из 2.':
       'Откройте серию, чтобы посмотреть график, восстановить настройки или запустить её заново.'
     const headers=runs?['Сравнить','Дата и модель','Сила, Н','Шаг, мм','Мизес, МПа','Макс. |u|, мм','Действия']:
@@ -317,6 +324,7 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
       archiveTable()
     }catch(e){$('archiveMessage').textContent=e.message}
   }
+  $('legacy').onchange=()=>{chosen.clear();archiveTable()}
   $('refresh').onclick=refresh
   $('archiveTabs').onclick=e=>{if(e.target.dataset.list&&archive){list=e.target.dataset.list;archiveTable()}}
   $('archiveList').onchange=e=>{
@@ -353,7 +361,11 @@ export function setupStudies({current,validate,load,solve,fetchJson,busy}){
     configure()
     const id=sessionStorage.getItem('study')
     if(id){
-      try{await restore(await fetchJson('/study/'+id+'/experiment.json'))}
+      try{
+        const saved=await fetchJson('/study/'+id+'/experiment.json')
+        if(saved.plan.case.edges)await restore(saved)
+        else sessionStorage.removeItem('study')
+      }
       catch{sessionStorage.removeItem('study')}
     }
   }}
